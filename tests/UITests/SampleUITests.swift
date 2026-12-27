@@ -114,7 +114,7 @@ import XCTest
     }
     func testSayIt() {
         open("Cole"); app.buttons["say"].tap(); let field = app.textFields.firstMatch; see(field); field.typeText("XPan, keep the sky, Acros"); app.buttons["Do it"].tap()
-        XCTAssertEqual(summary, "XPan · Acros"); let strip = app.otherElements["Panorama strip"]; see(strip, 40); XCTAssertLessThan(Int((strip.value as? String ?? "").prefix { $0.isNumber }) ?? 99, 15, "the sky is at the top")
+        let asked = Date.now; waitFor("done as asked", app.staticTexts["summary"], "label == 'XPan · Acros'", 10); print("SAID AND DONE \(Date.now.timeIntervalSince(asked)) s"); let strip = app.otherElements["Panorama strip"]; see(strip, 40); XCTAssertLessThan(Int((strip.value as? String ?? "").prefix { $0.isNumber }) ?? 99, 15, "the sky is at the top")
         app.buttons["say"].tap(); see(field); field.typeText("blur the background"); app.buttons["Do it"].tap(); see(app.descendants(matching: .any)["problem"], 40); keep("asked for something it can't do")
         XCTAssertEqual(summary, "XPan · Acros", "a request it can't do changes nothing")
     }

@@ -98,7 +98,7 @@ import Testing
         one.take([.step(.levelEyes)]); #expect(one.steps == [.levelEyes, .xpan], "eyes know which way is up")
         one.take([.step(.closer(.eyes, 35)), .step(.closer(.eyes, 35)), .step(.mirror)]); #expect(one.steps == [.levelEyes, .mirror, .closer(.eyes, 70), .xpan]); one.take([.wholePhoto, .step(.mirror)]); #expect(one.steps == [.levelEyes])
     }
-    /// 102 people who agreed to be test pictures. Never in git, so elsewhere this is skipped.
+    /// The Face Research Lab London Set, by Lisa DeBruine and Benedict Jones (CC BY 4.0, doi.org/10.6084/m9.figshare.5047666). Not in git, so elsewhere this is skipped.
     static let faces = ((try? FileManager.default.contentsOfDirectory(at: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../test_photos/eyes_samples/london/neutral_front").standardizedFileURL, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "jpg" }.sorted { $0.path < $1.path }
     @Test(.enabled(if: !faces.isEmpty)) func levelsTheEyes() async throws {
         var worst = 0.0, sum = 0.0, count = 0
