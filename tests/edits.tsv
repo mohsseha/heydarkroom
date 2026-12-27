@@ -1,0 +1,63 @@
+# what you might say	what it takes: each part must match one tool, | is or, ? allows one more
+straiten it and make the sky darker and make it square	Straight;Darker sky -35;Square
+Straighten it and make the sky darker, and make it square.	Straight;Darker sky -35;Square
+make the sky a lot darker	Darker sky -70
+sky a bit darker	Darker sky -15
+the sky is too dark	Brighter sky
+darker	Darker -35
+it's way too dark	Brighter 70
+warm it up a little	Warmer 15
+too yellow	Cooler|Paler yellows
+make it punchier	More contrast;?
+make the colors pop	Stronger colors;?
+less saturated please	Paler colors
+square	Square
+make it a square and keep the sky	Square;keepTop
+it's crooked, fix it	Straight
+black and white with a dark sky	^Acros$;Darker (sky|blues)
+Tri-X, more contrast, square	Tri-X;More contrast;Square
+make it velvia and straighten it	Velvia;Straight
+XPan, keep the ground	XPan;keepBottom
+undo that	undo
+start over	startOver
+remove the person on the left	cannot
+blur the background	cannot
+take the film off	noFilm
+do the Ansel Adams thing, red filter, sky nearly black	Acros|Tri-X|HP5;Darker (sky|blues) -70;?;?
+black and white with a red filter	Acros Red
+like it was shot through a yellow filter in black and white	Acros;Darker (sky|blues)|Brighter yellows;?;?
+black and white but make the leaves glow	Acros;Brighter greens;?
+the grass is too green	Paler greens
+make the blue in the sky deeper	(Darker|Stronger) (sky|blues);?
+open up the shadows	Brighter shadows
+the clouds are blown out, get them back	Darker (sky|highlights)
+make it feel like golden hour	Warmer;?;?
+colder, like winter morning	Cooler;?;?
+moody	Darker|Paler|More contrast;?;?;?
+faces are too dark	Brighter people
+crop it four by five	4 × 5
+sixteen by nine	16 × 9
+turn it two degrees clockwise	Turned 2
+fade the colors like an old postcard	Paler colors;?;?
+make the ground brighter and leave the sky alone	Brighter ground
+high contrast black and white, square	Acros|Tri-X;More contrast;Square
+don't crop it	cannot|wholePhoto
+um can you make the reds a little stronger and level it	Stronger reds 15;Straight
+bring the exposure down a touch and make it wide like the xpan	Darker -15;XPan
+her skin looks too red	(Paler|Cooler) (reds|people);?
+give me more drama in the clouds	More contrast in the (sky|highlights)|Darker (sky|highlights);?;?
+rotate it five degrees to the left	Turned -5
+the horizon isn't straight	Straight
+make the ocean a richer blue	Stronger blues;?
+it looks flat	More contrast;?;?
+tone down the orange	(Paler|Darker) oranges
+Kodachrome, and lift the shadows a little	Kodachrome;Brighter shadows 15
+black and white with nearly black skies like Half Dome	Acros|Tri-X;Darker (sky|blues) -70;?;?
+put my name in the corner	cannot
+actually forget all that, go back to how it was	startOver
+square crop but don't cut off the beach at the bottom	Square;keepBottom
+cooler shadows	Cooler shadows
+make it look like a rainy Monday	Cooler|Paler|Darker|Softer;?;?;?
+Tri X with the foliage lighter	Tri-X;Brighter greens
+the snow looks blue, fix that	Warmer|Paler blues;?
+turn the sky down and the ground up	Darker sky;Brighter ground

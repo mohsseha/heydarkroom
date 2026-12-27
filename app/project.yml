@@ -1,0 +1,52 @@
+name: HeyDarkroom
+options:
+  bundleIdPrefix: ai.chbird
+  deploymentTarget: { iOS: "27.0" }
+  createIntermediateGroups: true
+packages:
+  HeyDarkroom: { path: .. }
+targets:
+  HeyDarkroom:
+    type: application
+    platform: iOS
+    sources:
+      - { path: iOS, excludes: [Samples] }
+      - { path: iOS/Samples, type: folder }      # copied into the app as a folder, and read like a camera card
+    dependencies:
+      - { package: HeyDarkroom, product: HeyDarkroomCore }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.chbird.heydarkroom
+        PRODUCT_NAME: HeyDarkroom
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: HeyDarkroom
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "HeyDarkroom shows your photos so you can edit them. They stay on this phone, and none is deleted unless you say so."
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "HeyDarkroom adds your finished pictures to Photos."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "HeyDarkroom listens after you tap Say it, until you stop talking. The recording stays on this phone and is deleted right away."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "HeyDarkroom turns your spoken notes into text on this phone."
+      configs:
+        Release: { EXCLUDED_SOURCE_FILE_NAMES: Samples }      # the demo pictures are only for tests
+  HeyDarkroomUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [../tests/UITests]
+    dependencies: [{ target: HeyDarkroom }]
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: ai.chbird.heydarkroom.uitests
+schemes:
+  HeyDarkroom:
+    build: { targets: { HeyDarkroom: all, HeyDarkroomUITests: [test] } }
+    run: { config: Debug }
+    test: { config: Debug, targets: [HeyDarkroomUITests] }

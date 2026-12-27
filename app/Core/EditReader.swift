@@ -1,0 +1,167 @@
+import Foundation
+import FoundationModels
+
+// "Straighten it, make the sky darker and make it square": works out which tools that takes. Only the words are read, never the photo.
+
+/// Who works it out. Apple's model is on the phone and free. Gemini understands more, and gets your words, nothing else.
+public enum Listener: String, CaseIterable, Sendable { case apple, gemini }
+
+enum EditQuestion {
+    /// Every tool there is, in plain words. The first eight work on any part of the photo.
+    @Generable enum Tool: String, CaseIterable, Codable {
+        case brighter, darker, punchier, softer, warmer, cooler, strongerColors, palerColors
+        case straighten, turn, square, xpan, fourByFive, threeByTwo, sixteenByNine, nineBySixteen, fullPhoto, keepSky, keepGround
+        case blackAndWhite, natural, vivid, muted, gritty, astia, realaAce, classicChrome, acros, velvia, provia, classicNeg, proNeg, eterna, bleachBypass, kodachrome, ektachrome, ektar, acrosRed, triX, hp5, noFilm
+        case stitch, undo, startOver, cannot
+    }
+    @Generable enum Part: String, CaseIterable, Codable { case everything, sky, ground, people, shadows, highlights, reds, oranges, yellows, greens, blues, purples }
+    @Generable enum Amount: String, CaseIterable, Codable { case aLittle, normal, aLot }
+    @Generable struct Line: Codable {
+        @Guide(description: "The tool") var tool: Tool
+        @Guide(description: "What it works on: everything, unless they name a part or a color") var part: Part
+        @Guide(description: "How much: normal unless they say") var amount: Amount
+    }
+    @Generable struct Lines { @Guide(description: "One line for each thing they asked for, in the order they said it", .maximumCount(6)) var tools: [Line] }
+    @Generable struct Turning { @Guide(description: "How many degrees they say", .range(0...180)) var degrees: Int; @Guide(description: "true unless they say left or counterclockwise") var clockwise: Bool }
+
+    static let instructions = """
+        You are a master darkroom printer. A photographer looks at one photo and says what they want. You do it with a few general tools, and you decide how to combine them. Speech recognition may have misheard a word: go by the sound and the sense ("straiten" is straighten, "expand" or "X pan" is xpan, "valve ya" is velvia).
+
+        TOOLS
+        brighter, darker, punchier, softer (contrast), warmer, cooler, strongerColors, palerColors: these eight work on any part: everything, sky, ground, people, shadows, highlights, or only things of one color: reds, oranges, yellows, greens, blues, purples.
+        straighten: level it, it's crooked. turn: only when they say how many degrees.
+        square, xpan (very wide), fourByFive, sixteenByNine and so on: crop to that shape. fullPhoto: no crop. keepSky, keepGround: what must stay in the crop.
+        blackAndWhite, natural, vivid, muted, gritty: looks. The rest are films. noFilm: take the film off.
+        stitch: join several photos into one. undo: take back the last change. startOver: back to the original.
+        cannot: no tool does it, such as removing or adding things, blurring or writing text. Also when they say NOT to do something.
+
+        HOW TO THINK
+        A complaint asks for the opposite: "too dark" means brighter, "too yellow" means cooler, "blown out" means darker highlights.
+        In black and white, brighter or darker on one color is what a colored filter does. A red filter: darker blues a lot, brighter reds. A yellow filter: darker blues a little. A green filter: brighter greens.
+        A mood is a mix of tools: moody is darker and palerColors, dreamy is softer and brighter.
+        amount is normal, unless they use a word for it. "a bit", "a little", "a touch", "slightly" is aLittle. "a lot", "much", "really", "way", "nearly black" is aLot.
+
+        EXAMPLES
+        "level it and give me a square" -> straighten; square
+        "fix the tilt, brighten the ground and crop it four by five" -> straighten; brighter ground normal; fourByFive
+        "it's crooked, and darken the sky" -> straighten; darker sky normal
+        "the leaves are way too bright, use Velvia" -> darker greens aLot; velvia
+        "a touch warmer please" -> warmer everything aLittle
+        "I can't see anything in the dark parts" -> brighter shadows normal
+        "black and white, as if through a green filter" -> blackAndWhite; brighter greens normal; darker reds normal
+        "the red car is too loud" -> palerColors reds normal
+        "nine by sixteen and don't lose the grass" -> nineBySixteen; keepGround
+        "HP5, softer, and make her face brighter" -> hp5; softer everything normal; brighter people normal
+        "get rid of that car" -> cannot
+        "no, go back one" -> undo
+        """
+    /// Two speech engines heard the same words. Where they differ, both are worth knowing.
+    static func words(_ said: [String]) -> String { "They said: “\(said.first ?? "")”" + said.dropFirst().map { "\nOr it may have been: “\($0)”" }.joined() }
+    /// What speech recognition should be ready for.
+    static let vocabulary = NoteParser.vocabulary + ["straighten", "square", "four by five", "sixteen by nine", "make the sky darker", "darker sky", "brighter", "warmer", "cooler", "more contrast", "shadows", "highlights", "undo", "start over", "red filter"]
+
+    static func wishes(_ lines: [Line], degrees: Int) -> [Wish] {
+        // "Sixteen by nine" isn't also the whole photo.
+        let isCropped = lines.contains { Crop(rawValue: $0.tool.rawValue) != nil }
+        return lines.filter { !(isCropped && $0.tool == .fullPhoto) }.map { line in
+            let part = Tweak.Part(rawValue: line.part.rawValue)!, amount = switch line.amount { case .aLittle: 15; case .normal: 35; case .aLot: 70 }
+            func turn(_ knob: Tweak.Knob, _ way: Int) -> Wish { .step(.tune(Tweak(knob, part, way * amount))) }
+            return switch line.tool {
+            case .brighter: turn(.light, 1)
+            case .darker: turn(.light, -1)
+            case .punchier: turn(.contrast, 1)
+            case .softer: turn(.contrast, -1)
+            case .warmer: turn(.warmth, 1)
+            case .cooler: turn(.warmth, -1)
+            case .strongerColors: turn(.color, 1)
+            case .palerColors: turn(.color, -1)
+            case .straighten: .step(.straighten)
+            case .turn: degrees == 0 ? .step(.straighten) : .step(.turn(Double(degrees)))
+            case .xpan: .step(.xpan)
+            case .fullPhoto: .wholePhoto
+            case .keepSky: .keep(.keepTop)
+            case .keepGround: .keep(.keepBottom)
+            case .noFilm: .noFilm
+            case .stitch: .step(.stitch)
+            case .undo: .undo
+            case .startOver: .startOver
+            case .cannot: .cannot
+            default: if let shape = Crop(rawValue: line.tool.rawValue) { .step(.crop(shape)) } else if let film = Film(rawValue: line.tool.rawValue) ?? Mood(rawValue: line.tool.rawValue)?.films[0] { .step(.look(film)) } else { .cannot }
+            }
+        }
+    }
+}
+
+extension NoteParser {
+    /// Words that can only mean one thing need no model. One word it doesn't know, and it leaves the whole sentence alone:
+    /// "keep the sky" is about the crop, but "make the sky darker" isn't.
+    func wishes(_ text: String) -> [Wish]? {
+        let note = parse(text), words = Set(Self.tokens(text))
+        guard note.isClear, !note.cancelled, note.selection == .unspecified, words.isDisjoint(with: ["no", "less"]) else { return nil }
+        guard note.placement == .automatic || !words.isDisjoint(with: ["keep"]) else { return nil }
+        return note.steps.map(Wish.step) + (note.placement == .automatic ? [] : [.keep(note.placement)])
+    }
+}
+
+extension AppleTranscriber {
+    /// For what you say about the picture on screen.
+    public static let forEdits = AppleTranscriber(vocabulary: EditQuestion.vocabulary)
+}
+
+/// Apple's model, on the phone. Free, and works offline.
+struct PhoneEditReader {
+    func read(_ said: [String]) async throws -> [Wish] {
+        guard PhoneReader.isReady else { throw ReaderTrouble.noAnswer("Apple's model") }
+        // A new session each time, so one request can't color the next. Greedy: the least random setting.
+        func ask<T: Generable>(_ instructions: String, _ question: String, _ type: T.Type) async throws -> T {
+            try await LanguageModelSession(model: .default, instructions: instructions).respond(to: question, generating: type, options: GenerationOptions(samplingMode: .greedy)).content
+        }
+        let lines = try await ask(EditQuestion.instructions, EditQuestion.words(said), EditQuestion.Lines.self).tools; var degrees = 0
+        if lines.contains(where: { $0.tool == .turn }) { let turn = try await ask("How far do they want the photo turned?", said[0], EditQuestion.Turning.self); degrees = turn.clockwise ? turn.degrees : -turn.degrees }
+        let wishes = EditQuestion.wishes(lines, degrees: degrees)
+        return Self.withFilm(said.lazy.compactMap { NoteParser().parse($0).steps.first(where: Self.isFilm) }.first, wishes)
+    }
+    /// It mixes up films, and puts one on when it's lost. So the film is the one you said in so many words, or none.
+    static func withFilm(_ named: Step?, _ wishes: [Wish]) -> [Wish] {
+        if wishes.contains(.noFilm) { return wishes }
+        let rest = wishes.filter { if case .step(let step) = $0 { !isFilm(step) } else { true } } + (named.map { [.step($0)] } ?? [])
+        return rest.isEmpty ? [.cannot] : rest
+    }
+    private static func isFilm(_ step: Step) -> Bool { if case .look = step { true } else { false } }
+}
+
+extension GeminiReader {
+    func editRequest(_ said: [String]) throws -> URLRequest {
+        typealias Q = EditQuestion
+        func choice(_ values: [String], _ what: String) -> [String: Any] { ["type": "string", "enum": values, "description": what] }
+        let line: [String: Any] = ["type": "object", "required": ["tool", "part", "amount", "degrees"], "properties": [
+            "tool": choice(Q.Tool.allCases.map(\.rawValue), "The tool"), "part": choice(Q.Part.allCases.map(\.rawValue), "What it works on: everything, unless they name a part or a color"),
+            "amount": choice(Q.Amount.allCases.map(\.rawValue), "How much: normal unless they say"), "degrees": ["type": "integer", "description": "Only for turn: degrees, clockwise above 0, otherwise 0"]] as [String: Any]]
+        return try request(system: Q.instructions, input: [["type": "text", "text": Q.words(said)]], schema: ["type": "object", "required": ["tools"], "properties": ["tools": ["type": "array", "items": line]]], within: 12)
+    }
+    func edits(_ said: [String]) async throws -> [Wish] { try Self.wishes(from: try await answer(to: editRequest(said))) }
+    static func wishes(from json: String) throws -> [Wish] {
+        struct Answer: Decodable { struct Turn: Decodable { var degrees: Int? }; var tools: [EditQuestion.Line], turns: [Turn]; enum Key: CodingKey { case tools }
+            init(from decoder: any Decoder) throws { let c = try decoder.container(keyedBy: Key.self); tools = try c.decode([EditQuestion.Line].self, forKey: .tools); turns = try c.decode([Turn].self, forKey: .tools) } }
+        guard let a = try? JSONDecoder().decode(Answer.self, from: Data(json.utf8)), a.tools.count <= 12 else { throw ReaderTrouble.noAnswer("Gemini") }
+        let degrees = zip(a.tools, a.turns).first { $0.0.tool == .turn }?.1.degrees ?? 0
+        return EditQuestion.wishes(a.tools, degrees: min(max(degrees, -180), 180))
+    }
+}
+
+extension Darkroom {
+    /// What you want done to the picture on screen. Gemini only when you chose it, and then the phone still helps out when there's no signal.
+    /// `versions` are what you typed, or what each speech engine heard.
+    public func wishes(_ versions: [String], gemini key: String? = nil) async throws -> [Wish] {
+        var said: [String] = []; for one in versions.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !one.isEmpty && !said.contains(one) { said.append(one) }
+        guard let longest = said.map({ NoteParser.tokens($0).count }).max() else { return [] }
+        // An engine that missed half of it may be left with words that are plain, but not all you said.
+        if let known = said.lazy.filter({ NoteParser.tokens($0).count > longest - 2 }).compactMap(parser.wishes).first { return known }
+        if let key, !key.isEmpty {
+            do { return try await GeminiReader(model: "gemini-3.5-flash-lite", key: key).edits(said) } catch let stop as CancellationError { throw stop } catch {
+                guard let mine = try? await PhoneEditReader().read(said) else { throw error }; return mine
+            }
+        }
+        return try await PhoneEditReader().read(said)
+    }
+}

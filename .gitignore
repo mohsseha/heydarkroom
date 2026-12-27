@@ -1,0 +1,22 @@
+# personal photos and voice notes never go into git
+test_photos/
+app/iOS/Samples/*
+!app/iOS/Samples/.gitkeep
+*.ARW
+*.HIF
+*.HEIC
+*.MP4
+# secrets
+*.p8
+*.p12
+.env
+Secrets*.xcconfig
+# build output
+.swiftpm/
+xcuserdata/
+build/
+.build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+.DS_Store

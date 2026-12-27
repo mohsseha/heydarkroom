@@ -1,0 +1,86 @@
+import CoreGraphics
+import Foundation
+
+// The tools: a few general ones that can be combined, not one for every wish. Whoever works out what you said, Apple's model or
+// Gemini, gets exactly these, and can only answer with these.
+
+/// One knob, turned on one part of the photo. "Make the sky darker" is light, on the sky, below 0. In black and white, light on
+/// a single color does what a colored filter on the lens did.
+public struct Tweak: Hashable, Codable, Sendable {
+    public enum Knob: String, CaseIterable, Codable, Sendable { case light, contrast, warmth, color }
+    public enum Part: String, CaseIterable, Codable, Sendable {
+        case everything, sky, ground, people, shadows, highlights, reds, oranges, yellows, greens, blues, purples
+        /// Has to be found in the picture first.
+        var isPlace: Bool { [.sky, .ground, .people].contains(self) }
+    }
+    public var knob: Knob, part: Part
+    /// -100...100. A little is 15, a lot is 70.
+    public var amount: Int
+    public init(_ knob: Knob, _ part: Part, _ amount: Int) { self.knob = knob; self.part = part; self.amount = min(max(amount, -100), 100) }
+
+    /// "Darker sky", "Warmer", "Paler reds"
+    public var title: String {
+        let up = amount > 0, word = switch knob { case .light: up ? "Brighter" : "Darker"; case .contrast: up ? "More contrast" : "Softer"; case .warmth: up ? "Warmer" : "Cooler"; case .color: up ? "Stronger" : "Paler" }
+        if part == .everything { return knob == .color ? word + " colors" : word }
+        return knob == .contrast && up ? "More contrast in the \(part.rawValue)" : "\(word) \(part.rawValue)"
+    }
+}
+
+/// What a photo can be cropped to. XPan, 4 by 5 and 3 by 2 are held the way the photo is.
+public enum Crop: String, CaseIterable, Codable, Sendable {
+    case xpan, square, fourByFive, threeByTwo, sixteenByNine, nineBySixteen
+    public var title: String { switch self { case .xpan: "XPan"; case .square: "Square"; case .fourByFive: "4 × 5"; case .threeByTwo: "3 × 2"; case .sixteenByNine: "16 × 9"; case .nineBySixteen: "9 × 16" } }
+
+    /// Keeps as much as fits and slides along the other way. `position` runs 0 (top or left) to 1 (bottom or right).
+    /// The rect has a TOP-LEFT origin and whole, even pixels.
+    public func rect(in size: CGSize, position: Double) -> CGRect {
+        let p = min(max(position, 0), 1), tall = size.height > size.width
+        let long: Double = switch self { case .xpan: XPan.ratio; case .square: 1; case .fourByFive: 5.0 / 4; case .threeByTwo: 1.5; case .sixteenByNine, .nineBySixteen: 16.0 / 9 }
+        let ratio = switch self { case .sixteenByNine: long; case .nineBySixteen: 1 / long; default: tall ? 1 / long : long }
+        func even(_ x: Double) -> Double { (x / 2).rounded() * 2 }
+        if size.width / size.height > ratio {
+            let width = min(even(size.height * ratio), size.width); return CGRect(x: ((size.width - width) * p).rounded(), y: 0, width: width, height: size.height)
+        }
+        let height = min(even(size.width / ratio), size.height); return CGRect(x: 0, y: ((size.height - height) * p).rounded(), width: size.width, height: height)
+    }
+}
+
+/// One thing you asked for.
+public enum Wish: Hashable, Sendable {
+    case step(Step), keep(Placement), noFilm, wholePhoto, undo, startOver, cannot
+}
+
+extension Job {
+    /// The crop, if there is one.
+    public var shape: Crop? { steps.lazy.compactMap { switch $0 { case .xpan: .xpan; case .crop(let shape): shape; default: nil } }.last }
+    public var tweaks: [Tweak] { steps.compactMap { if case .tune(let tweak) = $0 { tweak } else { nil } } }
+
+    /// Adds to the edit instead of starting over: another film or crop takes the place of the last, and a knob turned again turns further.
+    public mutating func take(_ wishes: [Wish]) {
+        for wish in wishes {
+            switch wish {
+            case .step(.tune(let tweak)):
+                let before = tweaks.first { $0.knob == tweak.knob && $0.part == tweak.part }, total = Tweak(tweak.knob, tweak.part, (before?.amount ?? 0) + tweak.amount)
+                let at = before.flatMap { steps.firstIndex(of: .tune($0)) }
+                if let at { if total.amount == 0 { steps.remove(at: at) } else { steps[at] = .tune(total) } } else if tweak.amount != 0 { steps.append(.tune(tweak)) }
+            case .step(.turn(let degrees)):
+                var total = degrees; for case .turn(let before) in steps { total += before }
+                total = total.truncatingRemainder(dividingBy: 360)
+                steps.removeAll { if case .turn = $0 { true } else { false } }; if total != 0 { steps.append(.turn(total)) }
+            case .step(let step):
+                // Several photos become one by joining them or by picking the best, not both.
+                let isOne: Set<Step> = [.stitch, .pickEyes]; steps.removeAll { $0.order == step.order || (isOne.contains(step) && isOne.contains($0)) }; steps.append(step)
+            case .keep(let place): placement = place
+            case .noFilm: steps.removeAll { if case .look = $0 { true } else { false } }
+            case .wholePhoto: steps.removeAll { $0.order == Step.xpan.order }
+            case .startOver: steps.removeAll { $0 != .stitch && $0 != .pickEyes }; placement = .automatic
+            case .undo, .cannot: break
+            }
+        }
+        steps = steps.inOrder
+    }
+}
+extension [Step] {
+    /// The order the work is done in. Steps of one kind stay as you said them.
+    public var inOrder: [Step] { enumerated().sorted { ($0.element.order, $0.offset) < ($1.element.order, $1.offset) }.map(\.element) }
+}

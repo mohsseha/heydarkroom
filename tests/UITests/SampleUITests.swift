@@ -1,0 +1,181 @@
+import XCTest
+
+/// Opens the app from its icon, as you would, and does the everyday things with the sample pictures.
+@MainActor final class EverydayUITests: AppCase {
+    func testOpensReadyToPlay() {
+        see(text("Sample pictures"), 30); see(text("16 photos")); see(button("Review 3 voice notes")); keep("home")
+        app.terminate(); app.launch(); see(text("Sample pictures"), 30)
+    }
+    func testHowItWorks() { see(app.buttons["How it works"], 30); app.buttons["How it works"].tap(); see(text("Cover the lens, press record, say what you want")); see(text("Choose MSC, not MTP")); keep("how it works"); app.buttons["Close"].tap(); see(button("Review 3")) }
+    func testReviewEverything() {
+        let review = button("Review 3 voice notes"); see(review, 30); review.tap()
+        for n in 1...3 { see(app.navigationBars["\(n) of 3"]); let k = app.buttons["Keep"]; waitFor("Keep \(n)", k, "isEnabled == true"); keep("voice note \(n)"); k.tap() }
+        see(app.navigationBars["Last check"]); keep("last check"); XCTAssert(app.buttons["Save 3 to Photos"].exists); save()
+        expectNews("Saved 3 pictures to Photos"); XCTAssertFalse(button("Review").exists); keep("after saving")
+        XCTAssertEqual(value("Boudin"), "Saved"); XCTAssertEqual(value("Cole"), "")
+    }
+    func testEditOnePhoto() {
+        open("Monet, Waterloo"); XCTAssertEqual(summary, "As shot"); XCTAssertFalse(app.buttons["Show original"].exists)
+        app.buttons["Wide (XPan)"].tap(); let strip = app.otherElements["Panorama strip"]; see(strip, 40); let was = strip.value as? String; keep("wide")
+        strip.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: strip.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.95)))
+        let moved = strip.value as? String; XCTAssertNotEqual(moved, was)
+        app.buttons["Muted"].tap(); XCTAssertEqual(summary, "XPan · Classic Chrome")
+        waitFor("developed", button("Save to Photos"), "isEnabled == true"); XCTAssertEqual(strip.value as? String, moved, "the strip stays where I put it"); keep("wide, moved, Classic Chrome")
+        app.buttons["Show original"].tap(); see(app.buttons["Show edit"]); XCTAssertFalse(strip.exists); keep("the original"); app.buttons["Show edit"].tap()
+        save(); expectNews("Saved 1 picture to Photos"); XCTAssertEqual(value("Monet, Waterloo"), "Saved")
+    }
+    /// Five looks to choose from; the films that are nearly the same are one more tap away.
+    func testNearTwins() {
+        open("Monet, Poppy"); for look in ["As shot", "Natural", "Vivid", "Muted", "Gritty", "B&W"] { waitFor("\(look) is on screen", app.buttons[look], "isHittable == true", 3) }          // the page slides in first
+        app.buttons["Natural"].tap(); XCTAssertEqual(summary, "Reala Ace"); app.buttons["Natural"].tap(); let astia = button("Astia"); see(astia); keep("near twins"); astia.tap()
+        waitFor("changed", app.staticTexts["summary"], "label == 'Astia'"); XCTAssertEqual(app.buttons["Natural"].value as? String, "Astia")
+        app.buttons["Vivid"].tap(); XCTAssertEqual(summary, "Velvia"); app.buttons["Vivid"].tap(); for (film, maker) in [("Velvia", "Fujifilm"), ("Kodachrome", "Kodak"), ("Ektachrome", "Kodak"), ("Ektar", "Kodak")] { see(app.buttons[film]); XCTAssertEqual(app.buttons[film].value as? String, maker) }; sleep(1); keep("the vivid ones")
+        app.buttons["Kodachrome"].tap(); XCTAssertEqual(summary, "Kodachrome"); XCTAssert(app.buttons["Ektar"].waitForNonExistence(timeout: 5), "the pictures close"); waitFor("developed", button("Save to Photos"), "isEnabled == true"); keep("Kodachrome"); app.buttons["As shot"].tap(); XCTAssertEqual(summary, "As shot")
+        app.buttons["B&W"].tap(); XCTAssertEqual(summary, "Acros"); app.buttons["B&W"].tap(); for (film, maker) in [("Acros", "Fujifilm"), ("Acros Red", "Fujifilm"), ("Tri-X", "Kodak"), ("HP5", "Ilford")] { see(app.buttons[film]); XCTAssert(app.buttons[film].isHittable, film); XCTAssertEqual(app.buttons[film].value as? String, maker) }; sleep(1); keep("the black and white ones"); XCTAssertLessThan(app.buttons["HP5"].frame.maxY, app.buttons["B&W"].frame.minY, "above the row, so Save stays in sight")
+        app.buttons["Tri-X"].tap(); XCTAssertEqual(summary, "Tri-X"); waitFor("developed", button("Save to Photos"), "isEnabled == true"); sleep(1); keep("Tri-X"); app.buttons["As shot"].tap()
+    }
+    /// Asks the real services, with made-up keys.
+    func testBackupInSettings() {
+        see(app.buttons["More"], 30); app.buttons["More"].tap(); app.buttons["Settings"].tap(); see(app.navigationBars["Settings"]); button("Ask me").tap(); button("Apple").tap(); keep("settings")
+        let apple = button("Apple"), other = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gemini' AND NOT label CONTAINS 'Flash'")).firstMatch; XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        other.tap(); XCTAssert(other.isSelected); XCTAssertEqual(app.secureTextFields.count, 1, "asks for a key"); keep("Gemini listens"); apple.tap(); XCTAssert(apple.isSelected); XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        for (choice, company) in [("Claude Haiku 5.5", "Claude"), ("Gemini 3.5 Flash-Lite", "Gemini")] {
+            sleep(1); button(choice).tap(); XCTAssert(button(choice).isSelected, choice); let key = app.secureTextFields.firstMatch; see(key); key.tap(); sleep(1); keep("\(company), a place for the key"); key.typeText("made-up-key"); app.buttons["Check it works"].tap()
+            let verdict = app.descendants(matching: .any)["verdict"].firstMatch; see(verdict, 45); XCTAssert(verdict.label.hasPrefix("\(company) didn't accept the key") || verdict.label.hasPrefix("Couldn't reach \(company)"), verdict.label); keep("\(company), wrong key")
+            if app.keyboards.firstMatch.exists { app.swipeDown() }
+        }
+        app.buttons["Close"].tap(); app.terminate(); app.launch(); see(app.buttons["More"], 30); app.buttons["More"].tap(); app.buttons["Settings"].tap()
+        let gemini = button("Gemini 3.5 Flash-Lite"); see(gemini); XCTAssert(gemini.isSelected, "remembered"); let none = button("Ask me"); none.tap(); XCTAssert(none.isSelected); XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+    }
+    func testClosingThrowsTheEditAway() {
+        open("Cole"); app.buttons["B&W"].tap(); waitFor("developed", button("Save to Photos"), "isEnabled == true"); app.buttons["Cancel"].tap()
+        see(button("Review 3 voice notes")); XCTAssertEqual(value("Cole"), ""); open("Cole"); XCTAssertEqual(summary, "As shot")
+    }
+    func testDeleteAndUndo() {
+        open("Kandinsky"); app.buttons["Delete"].tap(); expectNews("Deleted 1 photo"); keep("deleted")
+        app.buttons["Undo"].tap(); XCTAssert(text("Deleted 1 photo").waitForNonExistence(timeout: 10)); XCTAssertEqual(value("Kandinsky"), "")
+        select(["Monet, Boats", "Boudin"]); app.buttons["Delete"].tap(); expectNews("Deleted 2 photos"); XCTAssertEqual(value("Boudin"), "Deleted"); see(button("Review 2 voice notes"), 15, "a note about a deleted photo goes with it")
+        open("Boudin"); save(); expectNews("Saved 1 picture"); XCTAssertEqual(value("Boudin"), "Saved", "you can change your mind about a deleted photo")
+    }
+}
+
+@MainActor final class SeveralUITests: AppCase {
+    func testStitch() {
+        select(["Coast 4", "Coast 3", "Coast 2", "Coast 1"]); keep("four selected"); app.buttons["Stitch"].tap()
+        waitFor("joined", button("Save to Photos"), "isEnabled == true"); XCTAssertEqual(summary, "4 joined"); keep("joined"); XCTAssertFalse(app.buttons["Delete"].exists)
+        app.buttons["Joined, wide"].tap(); see(app.otherElements["Panorama strip"], 40); app.buttons["B&W"].tap(); keep("joined, wide, Acros")
+        save(); expectNews("Saved 1 picture to Photos")
+    }
+    func testPhotosThatDontJoin() {
+        select(["Monet, Poppy", "Cole"]); app.buttons["Stitch"].tap(); see(app.staticTexts["Couldn't make this one"], 40); XCTAssertFalse(button("Save to Photos").isEnabled); keep("can't be joined")
+        button("Keep the 2 photos separate").tap(); XCTAssertEqual(summary, "2 separate"); save(); expectNews("Saved 2 pictures to Photos")
+    }
+    func testBestOne() {
+        select(["Monet, Poppy", "Cole", "Turner"]); app.buttons["Best one"].tap(); waitFor("found", button("Save to Photos"), "isEnabled == true"); keep("best one")
+        let other = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Turner' OR label BEGINSWITH 'Cole' OR label BEGINSWITH 'Monet'")).allElementsBoundByIndex.first { $0.isEnabled }!; other.tap()
+        waitFor("switched", button("Save to Photos"), "isEnabled == true"); XCTAssert(other.isSelected); save(); expectNews("Saved 1 picture to Photos")
+    }
+    func testSaveManyAtOnce() {
+        app.buttons["Select"].tap(); see(app.buttons["Select all"]); app.buttons["Select all"].tap(); see(app.navigationBars["16 selected"]); XCTAssert(app.buttons["Stitch"].isEnabled, "up to 24 can be joined"); keep("all selected")
+        save(); expectNews("Saved 16 pictures to Photos"); see(text("16 saved, 0 left"))
+    }
+    /// Up close you see the photo you picked, not the one you looked at before it.
+    func testBestOfUpClose() {
+        select(["Cole", "Turner"]); app.buttons["Stitch"].tap(); see(app.buttons["say"], 20); app.buttons["say"].tap(); let field = app.textFields.firstMatch; see(field); field.typeText("good eyes, Acros"); app.buttons["Do it"].tap()
+        waitFor("the best one", button("Save to Photos"), "isEnabled == true", 60); keep("best of two")
+        let picture = app.images["picture"], glass = app.scrollViews.containing(.image, identifier: "picture").firstMatch, spinner = app.descendants(matching: .any)["getting closer"]
+        func shape() -> Double { picture.frame.width / picture.frame.height }
+        func upClose(_ name: String) -> Double {
+            let before = shape(); glass.doubleTap(); waitFor("closer", picture, "value != 'Fit'", 5); sleep(1); waitFor("the detail", spinner, "exists == false", 60); sleep(1); keep(name)
+            XCTAssertEqual(shape(), before, accuracy: 0.02, "the same photo up close"); return before
+        }
+        let first = upClose("best of, up close"), others = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Cole' OR label CONTAINS 'Turner'")), other = others.allElementsBoundByIndex.first { !$0.isSelected && $0.isHittable }
+        XCTAssertNotNil(other); other?.tap(); waitFor("the other one", button("Save to Photos"), "isEnabled == true", 60); sleep(1)
+        if picture.value as? String != "Fit" { glass.doubleTap(); waitFor("back out", picture, "value == 'Fit'", 5) }
+        XCTAssertNotEqual(shape(), first, accuracy: 0.03, "two paintings of different shapes"); let second = upClose("the other, up close"); glass.doubleTap(); waitFor("back out", picture, "value == 'Fit'", 5)
+        // The same with an XPan strip on it: the strip has to be on the photo you picked.
+        app.buttons["Wide (XPan)"].tap(); let strip = app.otherElements["Panorama strip"]; see(strip, 40); waitFor("the strip", button("Save to Photos"), "isEnabled == true", 60); sleep(1); XCTAssertEqual(shape(), second, accuracy: 0.02)
+        others.allElementsBoundByIndex.first { !$0.isSelected && $0.isHittable }?.tap(); waitFor("the first one again", button("Save to Photos"), "isEnabled == true", 60); sleep(2); XCTAssertEqual(shape(), first, accuracy: 0.02, "the strip is on the photo you picked"); keep("best of, XPan")
+    }
+    func testEditEach() {
+        select(["Cole", "Turner"]); app.buttons["Edit each"].tap(); see(app.navigationBars["1 of 2"]); app.buttons["Wide (XPan)"].tap()
+        waitFor("one", app.buttons["Keep"], "isEnabled == true"); app.buttons["Keep"].tap(); see(app.navigationBars["2 of 2"]); app.buttons["Delete"].tap()
+        see(app.navigationBars["Last check"]); see(app.buttons["Save 1, delete 1"]); keep("save one, delete one"); app.buttons["Back"].tap(); see(app.navigationBars["2 of 2"]); app.buttons["Later"].tap(); see(text("1 stays for later")); keep("one kept, one later")
+        save(); expectNews("Saved 1 picture to Photos"); XCTAssertEqual(value("Turner"), "")
+    }
+}
+
+/// The ways it gets used by someone in a hurry.
+@MainActor final class RoughUITests: AppCase {
+    func testTappingFast() {
+        open("Monet, Poppy"); for _ in 0..<3 { for name in ["Wide (XPan)", "Vivid", "Natural", "Full photo", "Muted", "Gritty", "B&W"] { app.buttons[name].tap() } }
+        XCTAssertEqual(summary, "Acros"); waitFor("settles", button("Save to Photos"), "isEnabled == true"); XCTAssertFalse(app.descendants(matching: .any)["working"].exists); keep("after fast tapping")
+        app.buttons["Wide (XPan)"].tap(); app.buttons["Cancel"].tap(); open("Monet, Poppy"); XCTAssertEqual(summary, "As shot"); save(); expectNews("Saved 1 picture")          // closed while it was still working
+    }
+    func testSayIt() {
+        open("Cole"); app.buttons["say"].tap(); let field = app.textFields.firstMatch; see(field); field.typeText("XPan, keep the sky, Acros"); app.buttons["Do it"].tap()
+        XCTAssertEqual(summary, "XPan · Acros"); let strip = app.otherElements["Panorama strip"]; see(strip, 40); XCTAssertLessThan(Int((strip.value as? String ?? "").prefix { $0.isNumber }) ?? 99, 15, "the sky is at the top")
+        app.buttons["say"].tap(); see(field); field.typeText("blur the background"); app.buttons["Do it"].tap(); see(app.descendants(matching: .any)["problem"], 40); keep("asked for something it can't do")
+        XCTAssertEqual(summary, "XPan · Acros", "a request it can't do changes nothing")
+    }
+    /// What you say goes on top of what's there, the buttons still work, and Undo goes back one step at a time.
+    func testSayMore() {
+        func say(_ words: String) { app.buttons["say"].tap(); let field = app.textFields.firstMatch; see(field); field.typeText(words); app.buttons["Do it"].tap() }
+        func shows(_ words: String, line: UInt = #line) { waitFor(words, app.staticTexts["summary"], "label == '\(words)'", 60, line: line); waitFor("made", button("Save to Photos"), "isEnabled == true", 60, line: line) }
+        open("Coast 4"); XCTAssertFalse(app.buttons["Undo"].exists); app.buttons["Vivid"].tap(); shows("Velvia"); say("straiten it and make the sky darker and make it square"); shows("Straight · Square · Darker sky · Velvia"); keep("straight, darker sky, square")
+        XCTAssertFalse(app.descendants(matching: .any)["problem"].exists); XCTAssert(app.buttons["Square"].isSelected); XCTAssertFalse(app.buttons["Full photo"].isSelected)
+        let crop = app.otherElements["Crop"]; see(crop, 40); let start = crop.value as? String; crop.swipeLeft(velocity: .slow); XCTAssertNotEqual(crop.value as? String, start, "the square can be moved"); keep("moved the square")
+        app.buttons["Wide (XPan)"].tap(); shows("Straight · XPan · Darker sky · Velvia"); see(app.otherElements["Panorama strip"], 40); app.buttons["B&W"].tap(); shows("Straight · XPan · Darker sky · Acros"); keep("the buttons still work")
+        let undo = app.buttons["Undo"]; undo.tap(); shows("Straight · XPan · Darker sky · Velvia"); undo.tap(); shows("Straight · Square · Darker sky · Velvia"); undo.tap(); shows("Velvia"); undo.tap(); XCTAssertEqual(summary, "As shot"); XCTAssertFalse(undo.exists); keep("all undone")
+        say("make the sky darker"); shows("Darker sky"); save(); expectNews("Saved 1 picture to Photos")
+    }
+    func testSavesOnlyWhatItShows() {
+        let review = button("Review 3"); see(review, 30); review.tap(); waitFor("one", app.buttons["Keep"], "isEnabled == true"); app.buttons["Keep"].tap(); see(app.navigationBars["2 of 3"]); app.buttons["Close"].tap(); see(app.buttons["Go to the last check"]); keep("leaving halfway"); app.buttons["Leave without saving"].tap()
+        let card = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Last one, Acros'")).firstMatch; see(card); card.tap(); save(); expectNews("Saved 1 picture to Photos"); see(button("Review 2"))
+    }
+    func testStoppingHalfway() {
+        let review = button("Review 3"); see(review, 30); review.tap(); waitFor("one", app.buttons["Keep"], "isEnabled == true"); app.buttons["Keep"].tap(); see(app.navigationBars["2 of 3"]); app.buttons["Close"].tap()
+        app.buttons["Go to the last check"].tap(); see(app.navigationBars["Last check"]); see(text("2 stay for later")); save(); expectNews("Saved 1 picture to Photos"); see(button("Review 2"))
+    }
+    func testLeavingWhileItSaves() {
+        app.buttons["Select"].tap(); app.buttons["Select all"].tap(); save(); XCUIDevice.shared.press(.home); sleep(3); app.activate(); expectNews("Saved 16 pictures to Photos")
+    }
+    func testSideways() {
+        open("Monet, Poppy"); app.buttons["Wide (XPan)"].tap(); see(app.otherElements["Panorama strip"], 40); XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); keep("sideways")
+        app.buttons["B&W"].tap(); sleep(1); app.buttons["B&W"].tap(); see(app.buttons["HP5"]); sleep(1); keep("sideways, the black and white ones"); let screen = app.windows.firstMatch.frame; for film in ["Acros", "Acros Red", "Tri-X", "HP5"] { let at = app.buttons[film]; XCTAssert(at.isHittable && screen.contains(at.frame), film); XCTAssertGreaterThan(at.frame.height, 100, "\(film) isn't cut off") }; app.buttons["HP5"].tap(); XCTAssert(app.buttons["Acros Red"].waitForNonExistence(timeout: 5))
+        XCTAssertGreaterThan(button("Save to Photos").frame.minX, app.frame.width / 2); XCTAssert(button("Save to Photos").isHittable); XCUIDevice.shared.orientation = .portrait
+    }
+    func testSwipingThrough() {
+        open("Monet, Waterloo"); app.swipeLeft(velocity: .slow); see(app.navigationBars["Cole, Niagara Falls"]); app.swipeRight(velocity: .slow); see(app.navigationBars["Monet, Waterloo Bridge"])
+        app.buttons["B&W"].tap(); app.swipeLeft(velocity: .slow); see(app.buttons["Go on without it"], 5, "never leaves an edit by accident"); sleep(1); keep("an edit that isn't saved"); XCTAssert(app.navigationBars["Monet, Waterloo Bridge"].exists)
+        let stay = app.buttons["Keep editing"]; if stay.exists { stay.tap() } else { app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.2)).tap() }; XCTAssert(app.buttons["Go on without it"].waitForNonExistence(timeout: 5)); XCTAssertEqual(summary, "Acros")
+        app.swipeLeft(velocity: .slow); see(app.buttons["Go on without it"], 5); app.buttons["Go on without it"].tap(); see(app.navigationBars["Cole, Niagara Falls"]); XCTAssertEqual(summary, "As shot")
+    }
+    /// Back in the grid you're at the photo you ended on, not the one you started from.
+    func testTheGridComesAlong() {
+        let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'photo-'")).firstMatch; see(first, 30); let start = first.identifier; reach(String(start.dropFirst(6))).tap(); see(app.buttons["facts"])
+        for _ in 0..<12 { app.swipeLeft(velocity: .fast); usleep(400_000) }; sleep(1); let last = app.buttons["facts"].label; XCTAssertNotEqual("photo-" + last, start); app.buttons["Close"].tap()
+        waitFor("where I left off", photo(last), "isHittable == true", 5); keep("the grid came along")
+    }
+}
+
+/// Text at one of the largest sizes.
+/// The microphone's side of it. The simulator only pretends to listen: the words come from here.
+@MainActor final class ListeningUITests: AppCase {
+    override var arguments: [String] { super.arguments + ["-hear", "make the sky darker and make it square"] }
+    func testListening() {
+        open("Coast 4"); let listening = app.buttons["Done talking"]
+        app.buttons["say"].tap(); see(listening); keep("listening"); XCTAssertFalse(app.buttons["say"].exists); app.buttons["Type"].tap()
+        let field = app.textFields.firstMatch; see(field); XCTAssertFalse(listening.exists); field.typeText("Acros"); app.buttons["Do it"].tap(); waitFor("typed instead", app.staticTexts["summary"], "label == 'Acros'")
+        app.buttons["say"].tap(); see(listening); listening.tap(); see(text("“make the sky darker"), 5, "shows what it heard"); keep("what it heard")
+        waitFor("done", app.staticTexts["summary"], "label == 'Square · Darker sky · Acros'", 60); XCTAssertFalse(app.descendants(matching: .any)["problem"].exists)
+        app.buttons["say"].tap(); see(listening); app.buttons["Cancel"].tap(); see(app.buttons["Select"])
+    }
+}
+@MainActor final class BigTextUITests: AppCase {
+    override var arguments: [String] { super.arguments + ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
+    func testStillWorks() {
+        see(button("Review 3"), 30); keep("home, big text"); open("Monet, Waterloo"); app.buttons["Wide (XPan)"].tap(); see(app.otherElements["Panorama strip"], 40); keep("photo, big text")
+        save(); expectNews("Saved 1 picture"); app.buttons["Select"].tap(); app.buttons["All unsaved"].tap(); keep("select, big text")
+    }
+}
