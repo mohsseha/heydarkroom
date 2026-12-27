@@ -9,9 +9,9 @@ import Foundation
 public struct Tweak: Hashable, Codable, Sendable {
     public enum Knob: String, CaseIterable, Codable, Sendable { case light, contrast, warmth, color }
     public enum Part: String, CaseIterable, Codable, Sendable {
-        case everything, sky, ground, people, shadows, highlights, reds, oranges, yellows, greens, blues, purples
+        case everything, sky, ground, people, shadows, highlights, reds, oranges, yellows, greens, blues, purples, face, eyes, background
         /// Has to be found in the picture first.
-        var isPlace: Bool { [.sky, .ground, .people].contains(self) }
+        var isPlace: Bool { [.sky, .ground, .people, .face, .eyes, .background].contains(self) }
     }
     public var knob: Knob, part: Part
     /// -100...100. A little is 15, a lot is 70.
@@ -63,6 +63,15 @@ extension Job {
                 let before = tweaks.first { $0.knob == tweak.knob && $0.part == tweak.part }, total = Tweak(tweak.knob, tweak.part, (before?.amount ?? 0) + tweak.amount)
                 let at = before.flatMap { steps.firstIndex(of: .tune($0)) }
                 if let at { if total.amount == 0 { steps.remove(at: at) } else { steps[at] = .tune(total) } } else if tweak.amount != 0 { steps.append(.tune(tweak)) }
+            case .step(.straighten), .step(.levelEyes):
+                // It's measured afresh, so what you turned by hand before goes. Lying on its side stays: a horizon can't tell. Eyes can.
+                guard case .step(let step) = wish else { break }
+                let turns = steps.compactMap { if case .turn(let degrees) = $0 { degrees } else { nil } }, sides = step == .levelEyes ? 0 : ((turns.first ?? 0) / 90).rounded() * 90
+                steps.removeAll { $0.order == step.order || $0.order == Step.turn(0).order }; steps.append(step); if sides != 0 { steps.append(.turn(sides)) }
+            case .step(.mirror): if let at = steps.firstIndex(of: .mirror) { steps.remove(at: at) } else { steps.append(.mirror) }
+            case .step(.closer(let part, let amount)):
+                var total = amount; for case .closer(part, let before) in steps { total += before }
+                steps.removeAll { $0.order == Step.closer(part, 0).order }; steps.append(.closer(part, min(total, 100)))
             case .step(.turn(let degrees)):
                 var total = degrees; for case .turn(let before) in steps { total += before }
                 total = total.truncatingRemainder(dividingBy: 360)
@@ -72,7 +81,7 @@ extension Job {
                 let isOne: Set<Step> = [.stitch, .pickEyes]; steps.removeAll { $0.order == step.order || (isOne.contains(step) && isOne.contains($0)) }; steps.append(step)
             case .keep(let place): placement = place
             case .noFilm: steps.removeAll { if case .look = $0 { true } else { false } }
-            case .wholePhoto: steps.removeAll { $0.order == Step.xpan.order }
+            case .wholePhoto: steps.removeAll { [Step.xpan.order, Step.closer(.everything, 0).order].contains($0.order) }
             case .startOver: steps.removeAll { $0 != .stitch && $0 != .pickEyes }; placement = .automatic
             case .undo, .cannot: break
             }

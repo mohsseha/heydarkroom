@@ -14,7 +14,7 @@ public struct Versions: Hashable, Sendable, Codable {
         /// Saved by this app, which names its pictures after what was done: "DSC00202-XPan-Acros". The raw saved along with one
         /// is the untouched photo. Photos calls both files by the picture's name, so they can't be told apart by that.
         var isOurs: Bool { (name as NSString).deletingPathExtension.split(separator: "-").dropFirst().contains { Self.done.contains(String($0)) } }
-        private static let done = Set(([Step.stitch, .xpan, .pickEyes, .straighten, .turn(0), .tune(Tweak(.light, .everything, 0))] + Crop.allCases.map(Step.crop) + Film.allCases.map(Step.look)).map(\.fileName) + ["RAW"])
+        private static let done = Set(([Step.stitch, .xpan, .pickEyes, .straighten, .levelEyes, .turn(0), .mirror, .closer(.everything, 0), .tune(Tweak(.light, .everything, 0))] + Crop.allCases.map(Step.crop) + Film.allCases.map(Step.look)).map(\.fileName) + ["RAW"])
         /// Long side over short side. Nil when Photos doesn't know the size.
         var shape: Double? { width > 0 && height > 0 ? Double(max(width, height)) / Double(min(width, height)) : nil }
         var format: String {

@@ -20,7 +20,7 @@ struct SettingsView: View {
                 Section {
                     ForEach(Backup.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: backup == choice) { backup = choice } }
                 } header: { Text("When a note isn't clear") } footer: {
-                    Text("The phone listens first. When a note isn't clear, a backup gets its words, those of other dark videos next to it, and the times and camera settings of the photos around it. Gemini gets the sound too. Never a photo. Every short, dark video counts as a note. Any other stays on the phone, unless something is asked in it.")
+                    Text("The phone listens first. When a note isn't clear, a backup gets its words, those of other dark videos next to it, and the times and camera settings of the photos around it. Gemini gets the sound too. Never a photo. If you type a note yourself, it gets that. Every short, dark video counts as a note. Any other stays on the phone, unless something is asked in it.")
                 }
                 if let company = backup.company, !(company == .gemini && listener == .gemini) { KeySection(company: company, model: backup).id(company) }          // one place for one key
                 Section { Toggle("Fill in missing places", isOn: $fillsPlaces).tint(Color.safelight) } footer: {

@@ -7,7 +7,7 @@ import Vision
 /// Always looked for at one size, so a preview and the full-size picture agree.
 struct Scene: @unchecked Sendable {          // the pictures in it are never changed
     /// White where the sky or the people are. They're small, and are fitted to the picture they're used on.
-    var sky: CIImage?, people: CIImage?
+    var sky: CIImage?, people: CIImage?, face: CIImage?, eyes: CIImage?
     var warnings: [String] = []
     static let size = 1600.0
 
@@ -19,12 +19,83 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
             scene.sky = try? await findSky(cg, small, context)
             if scene.sky == nil { scene.warnings.append("Couldn't find a sky, so that part is unchanged.") }
         }
-        if parts.contains(.people) {
+        if parts.contains(.people) || parts.contains(.background) {
             var request = FaceModels.onCPU(GeneratePersonSegmentationRequest()); request.qualityLevel = .accurate
             if let mask = try? await request.perform(on: cg), let image = try? mask.cgImage, share(of: image) > 0.002 { scene.people = CIImage(cgImage: image, options: [.colorSpace: NSNull()]) }
             else { scene.warnings.append("Couldn't find anyone, so that part is unchanged.") }
         }
+        if parts.contains(.face) || parts.contains(.eyes) {
+            let faces = await faces(in: cg), e = small.extent, w = e.width, h = e.height
+            if faces.isEmpty { scene.warnings.append("Couldn't find a face, so that part is unchanged.") } else {
+                scene.face = spots(faces.map { (CGPoint(x: $0.box.midX * w, y: ($0.box.midY + 0.05 * $0.box.height) * h), CGSize(width: $0.box.width * w * 1.15, height: $0.box.height * h * 1.35), 0) }, on: e)
+                scene.eyes = spots(faces.flatMap { face in [face.left, face.right].map { eye in
+                    let line = CGPoint(x: (face.right.x - face.left.x) * w, y: (face.right.y - face.left.y) * h), apart = hypot(line.x, line.y)
+                    return (CGPoint(x: eye.x * w, y: eye.y * h), CGSize(width: apart * 0.62, height: apart * 0.38), atan2(line.y, line.x)) } }, on: e)
+            }
+        }
         return scene
+    }
+
+    /// Where a face is, in shares of the picture from its bottom left. `left` is the eye on your left when the face is upright.
+    struct Face: Sendable { let box: CGRect, left: CGPoint, right: CGPoint }
+
+    static func faces(in picture: CIImage, context: CIContext) async -> [Face] {
+        let small = PhotoFile.shrink(picture, to: size); guard let cg = context.createCGImage(small, from: small.extent.integral) else { return [] }
+        return await faces(in: cg)
+    }
+    static func faces(in cg: CGImage) async -> [Face] {
+        let size = CGSize(width: cg.width, height: cg.height), found = (try? await FaceModels.landmarks().perform(on: cg)) ?? []
+        return found.filter { $0.confidence > 0.5 }.compactMap { face in
+            guard let marks = face.landmarks else { return nil }
+            func middle(_ part: FaceObservation.Landmarks2D.Region) -> CGPoint { let p = part.pointsInImageCoordinates(size); return CGPoint(x: p.reduce(0) { $0 + $1.x } / Double(max(p.count, 1)), y: p.reduce(0) { $0 + $1.y } / Double(max(p.count, 1))) }
+            // Of the eyelids and the pupil together: either one alone wanders more.
+            func eye(_ lids: FaceObservation.Landmarks2D.Region, _ pupil: FaceObservation.Landmarks2D.Region) -> CGPoint { let a = middle(lids), b = middle(pupil); return pupil.pointsInImageCoordinates(size).isEmpty ? a : CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2) }
+            var a = eye(marks.leftEye, marks.leftPupil), b = eye(marks.rightEye, marks.rightPupil); let mouth = middle(marks.outerLips)
+            guard hypot(a.x - b.x, a.y - b.y) > 4 else { return nil }
+            // The mouth says which way is down, also when the photo lies on its side.
+            if (b.x - a.x) * ((a.y + b.y) / 2 - mouth.y) - (b.y - a.y) * ((a.x + b.x) / 2 - mouth.x) < 0 { swap(&a, &b) }
+            func share(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x / size.width, y: p.y / size.height) }
+            return Face(box: face.boundingBox.cgRect, left: share(a), right: share(b))
+        }
+    }
+    /// How far to turn it, clockwise, for the eyes to be level. One look can be 3 degrees off, and leans to one side. Several with the face upright,
+    /// each also in a mirror, come within half a degree (measured on 21 portraits).
+    static func eyeTilt(of picture: CIImage, context: CIContext) async -> Double? {
+        let small = PhotoFile.shrink(picture, to: 1200)
+        func look(_ image: CIImage) async -> Double? { guard let cg = context.createCGImage(image, from: image.extent.integral) else { return nil }; return eyeTilt(await faces(in: cg), in: CGSize(width: cg.width, height: cg.height)) }
+        guard let first = await look(small) else { return nil }
+        var found: [Double] = []
+        for turn in [first - 4, first, first + 4] {
+            let upright = small.transformed(by: .init(rotationAngle: -turn * .pi / 180))
+            if let a = await look(upright), let b = await look(upright.mirrored()), max(abs(a), abs(b)) < 20 { found.append(turn + (a - b) / 2) }
+        }
+        return found.isEmpty ? first : found.reduce(0, +) / Double(found.count)
+    }
+    /// With several people it's what suits them together, the nearest most.
+    static func eyeTilt(_ faces: [Face], in size: CGSize) -> Double? {
+        let line = faces.reduce(CGPoint.zero) { CGPoint(x: $0.x + ($1.right.x - $1.left.x) * size.width, y: $0.y + ($1.right.y - $1.left.y) * size.height) }
+        return hypot(line.x, line.y) < 1 ? nil : atan2(line.y, line.x) * 180 / .pi
+    }
+    /// What to crop closer on. For the whole photo that's a face if there is one, or else its middle.
+    static func box(of part: Tweak.Part, _ faces: [Face]) -> CGRect? {
+        faces.map { face in
+            guard part == .eyes else { return face.box }
+            let reach = hypot(face.right.x - face.left.x, face.right.y - face.left.y) * 0.4
+            return CGRect(x: min(face.left.x, face.right.x), y: min(face.left.y, face.right.y), width: abs(face.right.x - face.left.x), height: abs(face.right.y - face.left.y)).insetBy(dx: -reach, dy: -reach)
+        }.reduce(nil) { $0?.union($1) ?? $1 }
+    }
+    /// The part to keep, in the photo's own shape. A lot goes nearly as close as the thing allows; it's never cut into.
+    static func window(on box: CGRect?, isThing: Bool, _ amount: Int) -> CGRect {
+        let tight = isThing ? min(max(max(box?.width ?? 1, box?.height ?? 1) / 0.8, 0.1), 1) : 0.35, side = pow(tight, min(Double(amount) / 80, 1)), x = box?.midX ?? 0.5, y = box?.midY ?? 0.5
+        return CGRect(x: min(max(x - side / 2, 0), 1 - side), y: min(max(y - side / 2, 0), 1 - side), width: side, height: side)
+    }
+    /// Soft ovals, white on black.
+    private static func spots(_ list: [(at: CGPoint, size: CGSize, turn: Double)], on page: CGRect) -> CIImage {
+        let dot = CIFilter(name: "CIRadialGradient", parameters: ["inputCenter": CIVector(x: 0, y: 0), "inputRadius0": 60, "inputRadius1": 100, "inputColor0": CIColor.white, "inputColor1": CIColor.black])!.outputImage!.cropped(to: CGRect(x: -100, y: -100, width: 200, height: 200))
+        return list.reduce(CIImage(color: .black).cropped(to: page)) { image, one in
+            let place = CGAffineTransform(translationX: page.minX + one.at.x, y: page.minY + one.at.y).rotated(by: one.turn).scaledBy(x: one.size.width / 200, y: one.size.height / 200)
+            return dot.transformed(by: place).composited(over: CIImage(color: .black)).applyingFilter("CIMaximumCompositing", parameters: ["inputBackgroundImage": image]).cropped(to: page)
+        }
     }
 
     /// Apple's cut-out tool gives a clean edge on an open sky. Between bare branches it gives up, and there going by brightness works better.
@@ -62,6 +133,13 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
 }
 
 extension CIImage {
+    func mirrored() -> CIImage { let e = extent; return transformed(by: CGAffineTransform(translationX: e.minX + e.maxX, y: 0).scaledBy(x: -1, y: 1)).settingProperties(properties) }
+    /// `window` is in shares of the picture, from its bottom left. Whole, even pixels.
+    func cropped(toShare window: CGRect) -> CIImage {
+        func even(_ x: Double) -> Double { (x / 2).rounded() * 2 }
+        let e = extent, box = CGRect(x: e.minX + (window.minX * e.width).rounded(), y: e.minY + (window.minY * e.height).rounded(), width: even(window.width * e.width), height: even(window.height * e.height)).intersection(e)
+        return cropped(to: box).transformed(by: .init(translationX: -box.minX, y: -box.minY)).settingProperties(properties)
+    }
     /// Turned clockwise, and cut to the largest piece of the same shape without empty corners.
     func turned(_ degrees: Double) -> CIImage {
         let quarters = (degrees / 90).rounded(), rest = degrees - quarters * 90, e = extent
@@ -80,7 +158,7 @@ extension CIImage {
 enum Tuning {
     /// `isLight` is the raw as plain light, where highlights go above 1. Otherwise it's a picture as you see it, which ends at white.
     static func apply(_ tweaks: [Tweak], to image: CIImage, isLight: Bool, scene: Scene) throws -> CIImage {
-        let useful = tweaks.filter { switch $0.part { case .sky, .ground: scene.sky != nil; case .people: scene.people != nil; default: true } }
+        let useful = tweaks.filter { switch $0.part { case .sky, .ground: scene.sky != nil; case .people, .background: scene.people != nil; case .face: scene.face != nil; case .eyes: scene.eyes != nil; default: true } }
         return useful.isEmpty ? image : try run(useful, image, isLight ? FilmLook.white() : 1, isToning: false, scene)
     }
     /// Warmer or cooler in black and white: a tint, as printing paper has. It goes on after the film, and leaves black and white alone.
@@ -93,10 +171,15 @@ enum Tuning {
         // Which color or tone a dot belongs to is judged a little out of focus, or noise would speckle.
         let soft = light.clampedToExtent().applyingGaussianBlur(sigma: max(long / 1500, 0.8)).cropped(to: e)
         let settings: [Float] = tweaks.flatMap { t -> [Float] in [Float(Tweak.Knob.allCases.firstIndex(of: t.knob)!), Float(Tweak.Part.allCases.firstIndex(of: t.part)!), Float(t.amount) / 100, 0] }
-        let done = try TuneStage.apply(withExtent: e, inputs: [light, soft, fitted(scene.sky, to: image), fitted(scene.people, to: image)], arguments: [
+        let done = try TuneStage.apply(withExtent: e, inputs: [light, soft, fitted(scene.sky, to: image), folk(scene, image)], arguments: [
             "tweaks": Grain.data(settings), "count": tweaks.count, "white": white, "toning": isToning])
         guard let back = done.matchedToWorkingSpace(from: FilmLook.linear2020) else { throw FilmError.graphics("colour conversion failed") }
         return back.settingProperties(image.properties)
+    }
+    /// People in red, faces in green, eyes in blue: one picture to read instead of three.
+    private static func folk(_ scene: Scene, _ image: CIImage) -> CIImage {
+        func only(_ mask: CIImage?, _ r: Double, _ g: Double, _ b: Double) -> CIImage { fitted(mask, to: image).applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: g, y: 0, z: 0, w: 0), "inputBVector": CIVector(x: b, y: 0, z: 0, w: 0)]) }
+        return [(scene.face, 1.0, 0.0), (scene.eyes, 0, 1)].filter { $0.0 != nil }.reduce(only(scene.people, 1, 0, 0)) { only($1.0, 0, $1.1, $1.2).applyingFilter("CIMaximumCompositing", parameters: ["inputBackgroundImage": $0]) }.cropped(to: image.extent)
     }
     /// A small mask at the picture's size, its edge drawn along the picture's own.
     private static func fitted(_ mask: CIImage?, to image: CIImage) -> CIImage {
@@ -132,12 +215,12 @@ final class TuneStage: CIImageProcessorKernel {
         return float3(dot(m, float3(0.2104542553f, 0.7936177850f, -0.0040720468f)), dot(m, float3(1.9779984951f, -2.4285922050f, 0.4505937099f)), dot(m, float3(0.0259040371f, 0.7827717662f, -0.8086757660f)));
     }
     static float near(float hue, float at, float wide) { float away = abs(hue - at); away = min(away, 360 - away); return away < wide ? 0.5f + 0.5f * cos(M_PI_F * away / wide) : 0; }
-    static float share(int part, float hue, float strong, float stops, float sky, float people) {
+    static float share(int part, float hue, float strong, float stops, float sky, float3 folk) {
         switch (part) {                              // in the order of Tweak.Part
             case 0: return 1;
             case 1: return sky;
             case 2: return 1 - sky;
-            case 3: return people;
+            case 3: return folk.r;
             case 4: return 1 - smoothstep(-3.5f, -0.3f, stops);
             case 5: return smoothstep(0.0f, 2.2f, stops);
             case 6: return strong * near(hue, 22, 42);
@@ -145,28 +228,31 @@ final class TuneStage: CIImageProcessorKernel {
             case 8: return strong * near(hue, 102, 38);
             case 9: return strong * min(1.0f, 1.3f * near(hue, 145, 52));
             case 10: return strong * min(1.0f, 1.4f * near(hue, 245, 72));
-            default: return strong * near(hue, 315, 45);
+            case 11: return strong * near(hue, 315, 45);
+            case 12: return folk.g;
+            case 13: return folk.b;
+            default: return 1 - folk.r;
         }
     }
 
     kernel void tune(texture2d<float, access::write> out [[texture(0)]], texture2d<float, access::read> in [[texture(1)]], texture2d<float, access::read> soft [[texture(2)]],
-                     texture2d<float, access::read> skies [[texture(3)]], texture2d<float, access::read> folk [[texture(4)]],
+                     texture2d<float, access::read> skies [[texture(3)]], texture2d<float, access::read> folks [[texture(4)]],
                      constant int2 &s1 [[buffer(1)]], constant int2 &s2 [[buffer(2)]], constant int2 &s3 [[buffer(3)]], constant int2 &s4 [[buffer(4)]],
                      constant float4 &facts [[buffer(5)]], constant float4 *tweaks [[buffer(6)]], uint2 p [[thread_position_in_grid]]) {
         if (p.x >= out.get_width() || p.y >= out.get_height()) return;
         int2 q = int2(p); float4 c = in.read(uint2(q + s1)); float white = facts.x; bool isLight = white > 1, toning = facts.z > 0;
         float3 x = max(c.rgb, 0.0f), about = max(soft.read(uint2(q + s2)).rgb, 0.0f);
-        float sky = saturate(skies.read(uint2(q + s3)).r), people = saturate(folk.read(uint2(q + s4)).r);
+        float sky = saturate(skies.read(uint2(q + s3)).r); float3 folk = saturate(folks.read(uint2(q + s4)).rgb);
         float3 lab = oklab(about / white); float hue = atan2(lab.z, lab.y) * 180 / M_PI_F; if (hue < 0) hue += 360;
         float strong = smoothstep(0.03f, 0.11f, length(lab.yz) / max(lab.x, 0.08f)), stops = log2(max(dot(about, seen), 1e-6f) / 0.18f);
 
         float ev = 0, deep = 0, contrast = 0, warmth = 0, color = 0;
         for (int i = 0; i < int(facts.y); i++) {
-            float4 t = tweaks[i]; int part = int(t.y); float a = t.z * share(part, hue, strong, stops, sky, people);
+            float4 t = tweaks[i]; int part = int(t.y); float a = t.z * share(part, hue, strong, stops, sky, folk);
             switch (int(t.x)) {
                 case 0:
                     // A sky gets deeper, not just darker: blue goes further than cloud, as with a polarizer.
-                    if (part == 1 && a < 0) { deep -= 1.8f * a; ev += 0.9f * a; } else ev += a * (part >= 6 ? 3.0f : 2.0f);
+                    if (part == 1 && a < 0) { deep -= 1.8f * a; ev += 0.9f * a; } else ev += a * (part >= 6 && part <= 11 ? 3.0f : 2.0f);
                     break;
                 case 1: contrast += a; break;
                 case 2: warmth += a; break;

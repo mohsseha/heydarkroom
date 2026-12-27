@@ -20,16 +20,21 @@ extension Crop {
 public struct StripChoice: Sendable, Hashable {
     public var position: Double
     public var reason: String
+    /// What you wanted in it, but isn't there.
+    public var missing: String?
 }
 
 /// Decides which part a crop keeps, using Apple's Vision on the phone. No language model sees the picture.
 public struct StripFinder: Sendable {
     public var shape = Crop.xpan
+    /// Where the face or the eyes are, in shares from the bottom left, when that was found before.
+    var known: CGPoint?
     public init() {}
 
     public func choose(for image: CIImage, placement: Placement, context: CIContext) async -> StripChoice {
         let size = image.extent.size
         let sideways = shape.rect(in: size, position: 0).height == size.height   // strip slides left-right
+        if let known, [.automatic, .face, .eyes].contains(placement) { return StripChoice(position: position(centredOn: sideways ? known.x : 1 - known.y, size: size), reason: placement == .eyes ? "Kept the eyes" : "Kept the face") }
         let small = image.transformed(by: .init(scaleX: 1600 / max(size.width, size.height), y: 1600 / max(size.width, size.height)))
         guard let cg = context.createCGImage(small, from: small.extent.integral) else { return StripChoice(position: 0.5, reason: "Centred") }
 
@@ -42,18 +47,28 @@ public struct StripFinder: Sendable {
         let faces = (found ?? []).filter { $0.confidence > 0.5 }.map { span($0.boundingBox) }
         let faceSpan = faces.isEmpty ? nil : faces.map(\.lowerBound).min()!...faces.map(\.upperBound).max()!
 
+        var missing: String?
         switch placement {
         case .keepTop: return hold(faceSpan, near: 0.12, size: size, reason: "You said to keep the sky")
         case .keepBottom: return hold(faceSpan, near: 0.88, size: size, reason: "You said to keep the ground")
         case .center: return StripChoice(position: 0.5, reason: "You said the middle")
+        case .eyes:
+            let eyes = await Scene.faces(in: cg).flatMap { [$0.left, $0.right] }.map { sideways ? $0.x : 1 - $0.y }
+            if let low = eyes.min(), let high = eyes.max() { return StripChoice(position: position(centredOn: (low + high) / 2, size: size), reason: "Kept the eyes") }
+            missing = "Couldn't find any eyes to crop around."
+        case .face: if faceSpan == nil { missing = "Couldn't find a face to crop around." }
         case .automatic: break
         }
-        if let f = faceSpan { return StripChoice(position: position(centredOn: (f.lowerBound + f.upperBound) / 2, size: size), reason: faces.count == 1 ? "Kept the face" : "Kept the faces") }
+        var choice = await automatic(cg, faceSpan, faces.count, sideways, size, isChecked: found != nil); choice.missing = missing
+        return choice
+    }
+    private func automatic(_ cg: CGImage, _ faceSpan: ClosedRange<Double>?, _ count: Int, _ sideways: Bool, _ size: CGSize, isChecked: Bool) async -> StripChoice {
+        if let f = faceSpan { return StripChoice(position: position(centredOn: (f.lowerBound + f.upperBound) / 2, size: size), reason: count == 1 ? "Kept the face" : "Kept the faces") }
         if let s = try? await FaceModels.onCPU(GenerateAttentionBasedSaliencyImageRequest()).perform(on: cg), let main = s.salientObjects.max(by: { $0.confidence < $1.confidence }) {
             let b = main.boundingBox.cgRect
-            return StripChoice(position: position(centredOn: sideways ? b.midX : 1 - b.midY, size: size), reason: found == nil ? "Cropped to the part that stands out, but couldn't check for faces" : "Cropped to the part that stands out")
+            return StripChoice(position: position(centredOn: sideways ? b.midX : 1 - b.midY, size: size), reason: !isChecked ? "Cropped to the part that stands out, but couldn't check for faces" : "Cropped to the part that stands out")
         }
-        return StripChoice(position: 0.5, reason: found == nil ? "Centred, because the face check didn't work" : "Centred")
+        return StripChoice(position: 0.5, reason: !isChecked ? "Centred, because the face check didn't work" : "Centred")
     }
 
     /// Fraction of the sliding edge that the strip covers.

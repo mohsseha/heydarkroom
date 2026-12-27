@@ -327,32 +327,54 @@ public struct Darkroom: Sendable {
             return Developed(job: job, frames: [frame], before: copy, full: copy, after: copy, isUntouched: true, warnings: warnings, choices: choices)
         }
 
-        var image: CIImage, strip: StripChoice?, before = copy, full = copy, scene = Scene()
+        var finder = finder, aim = job.placement
+        var image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene()
         do {
             if stitching { image = try await stitch(job, fitting, &warnings, &source) }
             else {
-                // Skies and people are looked for in the camera's own picture, whatever it's made from.
-                if job.tweaks.contains(where: \.part.isPlace) { scene = await Scene.look(at: try PhotoFile.open(copy, fitting: Scene.size), for: job.tweaks, context: context); warnings += scene.warnings }
+                if job.tweaks.contains(where: \.part.isPlace) || job.steps.contains(where: \.isMove) {
+                    // Things are looked for in the camera's own picture, whatever it's made from. But a raw shows more than a picture you cropped since.
+                    if job.startsFromRaw([frame]), hasRaw(frame), frame.versions?.isEdited == true { var asShot = job, unused = Source(); asShot.steps = []; asShot.start = .raw; seen = try plain(frame, copy, asShot, Scene.size, Scene(), &unused) }
+                    else { seen = try PhotoFile.open(copy, fitting: Scene.size) }
+                }
+                if job.tweaks.contains(where: \.part.isPlace) { scene = await Scene.look(at: seen, for: job.tweaks, context: context); warnings += scene.warnings }
                 if let film = job.film { image = try look(film, frame, job, fitting, scene, &source) } else { image = try plain(frame, copy, job, fitting, scene, &source) }
             }
             if job.film?.isMonochrome == true { image = try Tuning.tone(Self.toning(job), image) }
-            if job.steps.contains(.straighten) {
-                let seen = stitching ? image : try PhotoFile.open(copy, fitting: Scene.size)
-                if let turn = await Scene.tilt(of: seen, context: context) { image = image.turned(turn) } else { warnings.append("Nothing in it shows what's level, so it isn't straightened.") }
+            if stitching { seen = image }
+            // Closer on the eyes, then a strip: the strip is about the eyes too.
+            if aim == .automatic, job.steps.contains(where: { if case .closer(.eyes, _) = $0 { true } else { false } }) { aim = .eyes }
+            for step in job.steps where step.isMove {
+                // The same is done to the small one, so the next step finds things where they are by then.
+                func move(_ how: (CIImage) -> CIImage) { image = how(image); seen = how(seen) }
+                switch step {
+                case .straighten: if let turn = await Scene.tilt(of: seen, context: context) { move { $0.turned(turn) } } else { warnings.append("Nothing in it shows what's level, so it isn't straightened.") }
+                case .levelEyes: if let turn = await Scene.eyeTilt(of: seen, context: context) { move { $0.turned(turn) } } else { warnings.append("Couldn't find any eyes, so it isn't turned.") }
+                case .turn(let degrees): move { $0.turned(degrees) }
+                case .mirror: move { $0.mirrored() }
+                case .closer(let part, let amount):
+                    let faces = await Scene.faces(in: seen, context: context), box = Scene.box(of: part, faces)
+                    if part != .everything, box == nil { warnings.append("Couldn't find \(part == .eyes ? "any eyes" : "a face"), so it isn't cropped closer.") }
+                    else { let window = Scene.window(on: box, isThing: part != .everything, amount)
+                        // This close there may be no whole face left to find, so remember where it is.
+                        if let kept = Scene.box(of: aim == .eyes ? .eyes : .face, faces) { finder.known = CGPoint(x: (kept.midX - window.minX) / window.width, y: (kept.midY - window.minY) / window.height) }
+                        move { $0.cropped(toShare: window) } }
+                default: break
+                }
             }
-            for case .turn(let degrees) in job.steps { image = image.turned(degrees) }
         } catch { throw job.start == .raw && Self.isBadRaw(error) ? DarkroomError.badRaw : error }
         // The same edit of the raw and of the finished picture must never be taken for one another.
         // Nor may two photos: another of the best three, or two taken in the same second.
         let place = try folder(job).appending(path: source.isRaw ? "from-raw" : "from-picture").appending(path: String(Self.seed(((stitching ? job.frames : [frame]).map(\.id) + job.steps.filter(\.hasDetails).map { "\($0)" }).joined(separator: "|")), radix: 36))
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
         if let shape = job.shape {
-            var finder = finder; finder.shape = shape
-            let isMade = stitching || job.film != nil || source.isRaw || job.steps.contains(where: \.hasDetails), isTurned = job.steps.contains(where: \.isTurn)
+            finder.shape = shape
+            let isMade = stitching || job.film != nil || source.isRaw || job.steps.contains(where: \.hasDetails), isTurned = job.steps.contains(where: \.isMove)
             // Faces are easier to find in the camera's own picture than in a film look.
             let plain = stitching || isTurned || (job.film == nil && source.isRaw) ? image : try PhotoFile.open(copy, fitting: fitting)
             var choice = if let position { StripChoice(position: position, reason: "Placed by you") }
-                         else { await StageTimes.stage("strip") { await finder.choose(for: plain, placement: job.placement, context: context) } }
+                         else { await StageTimes.stage("strip") { await finder.choose(for: plain, placement: aim, context: context) } }
+            if let missing = choice.missing { warnings.append(missing) }
             choice.position = min(max(choice.position, 0), 1)
             if isMade {
                 // Finished colour, uncropped and small: what you see while moving the strip.
@@ -660,11 +682,11 @@ public struct Darkroom: Sendable {
 }
 
 extension Outcome {
-    /// For the report: what will be done, without any picture.
+    /// For the report: what will be done. Not what was asked, because the question may repeat what you said.
     var inShort: String {
         switch self {
         case .ready(let job): "\(job.frames.map(\.name).joined(separator: ", ")) > \(job.steps.map(\.title).joined(separator: ", "))"
-        case .question(let question, let guess): "asks “\(question)”\(guess == nil ? "" : " with a suggestion")"
+        case .question(_, let guess): "asks\(guess == nil ? "" : " with a suggestion")"
         case .cancelled: "never mind"
         case .alreadyDone: "already done"
         }

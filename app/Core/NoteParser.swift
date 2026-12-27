@@ -114,7 +114,7 @@ extension ParsedNote {
     var inWords: String {
         let which: String? = switch selection { case .last(let n): "last \(n == 1 ? "one" : "\(n)")"; case .next(let n): "next \(n == 1 ? "one" : "\(n)")"; case .sinceLastNote: "all of them"; case .unspecified: nil
             case .run(let isAhead, let from, let to): from == to ? "number \(from) \(isAhead ? "after" : "before") the note" : "\(to - from + 1) photos \(isAhead ? "after" : "before") the note" }
-        let place: String? = switch placement { case .automatic: nil; case .keepTop: "keep the sky"; case .keepBottom: "keep the ground"; case .center: "keep the middle" }
+        let place: String? = switch placement { case .automatic: nil; case .keepTop: "keep the sky"; case .keepBottom: "keep the ground"; case .center: "keep the middle"; case .face: "keep the face"; case .eyes: "keep the eyes" }
         let words = ([which] + steps.map(\.title) + [place]).compactMap(\.self).joined(separator: ", ")
         return words.prefix(1).uppercased() + words.dropFirst()
     }

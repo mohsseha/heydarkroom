@@ -10,11 +10,11 @@ enum EditQuestion {
     /// Every tool there is, in plain words. The first eight work on any part of the photo.
     @Generable enum Tool: String, CaseIterable, Codable {
         case brighter, darker, punchier, softer, warmer, cooler, strongerColors, palerColors
-        case straighten, turn, square, xpan, fourByFive, threeByTwo, sixteenByNine, nineBySixteen, fullPhoto, keepSky, keepGround
+        case straighten, turnRight, turnLeft, swapLeftAndRight, closer, square, xpan, fourByFive, threeByTwo, sixteenByNine, nineBySixteen, fullPhoto, keep
         case blackAndWhite, natural, vivid, muted, gritty, astia, realaAce, classicChrome, acros, velvia, provia, classicNeg, proNeg, eterna, bleachBypass, kodachrome, ektachrome, ektar, acrosRed, triX, hp5, noFilm
         case stitch, undo, startOver, cannot
     }
-    @Generable enum Part: String, CaseIterable, Codable { case everything, sky, ground, people, shadows, highlights, reds, oranges, yellows, greens, blues, purples }
+    @Generable enum Part: String, CaseIterable, Codable { case everything, sky, ground, people, shadows, highlights, reds, oranges, yellows, greens, blues, purples, face, eyes, background }
     @Generable enum Amount: String, CaseIterable, Codable { case aLittle, normal, aLot }
     @Generable struct Line: Codable {
         @Guide(description: "The tool") var tool: Tool
@@ -22,15 +22,19 @@ enum EditQuestion {
         @Guide(description: "How much: normal unless they say") var amount: Amount
     }
     @Generable struct Lines { @Guide(description: "One line for each thing they asked for, in the order they said it", .maximumCount(6)) var tools: [Line] }
-    @Generable struct Turning { @Guide(description: "How many degrees they say", .range(0...180)) var degrees: Int; @Guide(description: "true unless they say left or counterclockwise") var clockwise: Bool }
+    @Generable struct Turning { @Guide(description: degreesMeaning, .range(0...180)) var degrees: Int }
+    static let degreesMeaning = "The number of degrees they say. 90 for a quarter turn or on its side, 180 for upside down. 0 when they give no number"
 
     static let instructions = """
         You are a master darkroom printer. A photographer looks at one photo and says what they want. You do it with a few general tools, and you decide how to combine them. Speech recognition may have misheard a word: go by the sound and the sense ("straiten" is straighten, "expand" or "X pan" is xpan, "valve ya" is velvia).
 
         TOOLS
-        brighter, darker, punchier, softer (contrast), warmer, cooler, strongerColors, palerColors: these eight work on any part: everything, sky, ground, people, shadows, highlights, or only things of one color: reds, oranges, yellows, greens, blues, purples.
-        straighten: level it, it's crooked. turn: only when they say how many degrees.
-        square, xpan (very wide), fourByFive, sixteenByNine and so on: crop to that shape. fullPhoto: no crop. keepSky, keepGround: what must stay in the crop.
+        Every tool takes a part. You name it, and the app finds it in the photo and does all the measuring. The parts: everything, sky, ground, people, face, eyes, background, shadows, highlights, or only things of one color: reds, oranges, yellows, greens, blues, purples.
+        brighter, darker, punchier, softer (contrast), warmer, cooler, strongerColors, palerColors: light and color, on any part.
+        straighten: only when they say it is crooked, or what should end up straight, level or lined up. everything goes by the horizon, eyes by the two eyes. The app measures how far.
+        turnRight, turnLeft: turn it by hand, when they only say which way or how far, or it is upside down or belongs on its side. swapLeftAndRight: only when they say mirror or flip.
+        closer: zoom in, crop tighter, on everything, people, face or eyes.
+        square, xpan (very wide), fourByFive, sixteenByNine and so on: crop to that shape. keep: the part the crop must hold, or be centered on: sky, ground, face, eyes. fullPhoto: no crop.
         blackAndWhite, natural, vivid, muted, gritty: looks. The rest are films. noFilm: take the film off.
         stitch: join several photos into one. undo: take back the last change. startOver: back to the original.
         cannot: no tool does it, such as removing or adding things, blurring or writing text. Also when they say NOT to do something.
@@ -42,28 +46,35 @@ enum EditQuestion {
         amount is normal, unless they use a word for it. "a bit", "a little", "a touch", "slightly" is aLittle. "a lot", "much", "really", "way", "nearly black" is aLot.
 
         EXAMPLES
-        "level it and give me a square" -> straighten; square
-        "fix the tilt, brighten the ground and crop it four by five" -> straighten; brighter ground normal; fourByFive
-        "it's crooked, and darken the sky" -> straighten; darker sky normal
+        "straighten it and give me a square" -> straighten everything; square
+        "fix the tilt, brighten the ground and crop it four by five" -> straighten everything; brighter ground normal; fourByFive
+        "it's crooked, and darken the sky" -> straighten everything; darker sky normal
+        "one eye sits higher than the other, fix that" -> straighten eyes
+        "a hair to the right" -> turnRight aLittle
+        "the eyes are lost in the dark" -> brighter eyes normal
+        "wide crop, his eyes in the center" -> xpan; keep eyes
+        "get in tight on the face, and warm it up" -> closer face aLot; warmer face normal
         "the leaves are way too bright, use Velvia" -> darker greens aLot; velvia
         "a touch warmer please" -> warmer everything aLittle
         "I can't see anything in the dark parts" -> brighter shadows normal
         "black and white, as if through a green filter" -> blackAndWhite; brighter greens normal; darker reds normal
         "the red car is too loud" -> palerColors reds normal
-        "nine by sixteen and don't lose the grass" -> nineBySixteen; keepGround
-        "HP5, softer, and make her face brighter" -> hp5; softer everything normal; brighter people normal
+        "nine by sixteen and don't lose the grass" -> nineBySixteen; keep ground
+        "HP5, softer, and make her face brighter" -> hp5; softer everything normal; brighter face normal
         "get rid of that car" -> cannot
         "no, go back one" -> undo
         """
+    static func isTurn(_ tool: Tool) -> Bool { tool == .turnRight || tool == .turnLeft }
     /// Two speech engines heard the same words. Where they differ, both are worth knowing.
     static func words(_ said: [String]) -> String { "They said: “\(said.first ?? "")”" + said.dropFirst().map { "\nOr it may have been: “\($0)”" }.joined() }
     /// What speech recognition should be ready for.
-    static let vocabulary = NoteParser.vocabulary + ["straighten", "square", "four by five", "sixteen by nine", "make the sky darker", "darker sky", "brighter", "warmer", "cooler", "more contrast", "shadows", "highlights", "undo", "start over", "red filter"]
+    static let vocabulary = NoteParser.vocabulary + ["straighten", "square", "four by five", "sixteen by nine", "make the sky darker", "darker sky", "brighter", "warmer", "cooler", "more contrast", "shadows", "highlights", "eyes level", "her eyes", "the face", "closer", "zoom in", "rotate", "mirror", "background", "undo", "start over", "red filter"]
 
     static func wishes(_ lines: [Line], degrees: Int) -> [Wish] {
-        // "Sixteen by nine" isn't also the whole photo.
-        let isCropped = lines.contains { Crop(rawValue: $0.tool.rawValue) != nil }
-        return lines.filter { !(isCropped && $0.tool == .fullPhoto) }.map { line in
+        // "Sixteen by nine" isn't also the whole photo. And "turn it a bit so it's level" is one wish: how far is measured, not guessed.
+        let isCropped = lines.contains { Crop(rawValue: $0.tool.rawValue) != nil }, isLevel = degrees == 0 && lines.contains { $0.tool == .straighten }
+        let kept: [Tweak.Part: Placement] = [.sky: .keepTop, .ground: .keepBottom, .face: .face, .people: .face, .eyes: .eyes]
+        return lines.filter { !(isCropped && $0.tool == .fullPhoto) && !(isLevel && isTurn($0.tool)) }.map { line in
             let part = Tweak.Part(rawValue: line.part.rawValue)!, amount = switch line.amount { case .aLittle: 15; case .normal: 35; case .aLot: 70 }
             func turn(_ knob: Tweak.Knob, _ way: Int) -> Wish { .step(.tune(Tweak(knob, part, way * amount))) }
             return switch line.tool {
@@ -75,12 +86,14 @@ enum EditQuestion {
             case .cooler: turn(.warmth, -1)
             case .strongerColors: turn(.color, 1)
             case .palerColors: turn(.color, -1)
-            case .straighten: .step(.straighten)
-            case .turn: degrees == 0 ? .step(.straighten) : .step(.turn(Double(degrees)))
+            case .straighten: .step([.eyes, .face].contains(part) ? .levelEyes : .straighten)
+            // Without a number: a nudge if they said so, or else a quarter turn, as in any photo app.
+            case .turnRight, .turnLeft: .step(.turn((line.tool == .turnLeft ? -1 : 1) * (degrees != 0 ? Double(abs(degrees)) : line.amount == .aLittle ? 2 : line.amount == .aLot ? 10 : 90)))
+            case .swapLeftAndRight: .step(.mirror)
+            case .closer: .step(.closer(part == .people ? .face : [.face, .eyes].contains(part) ? part : .everything, amount))
             case .xpan: .step(.xpan)
             case .fullPhoto: .wholePhoto
-            case .keepSky: .keep(.keepTop)
-            case .keepGround: .keep(.keepBottom)
+            case .keep: .keep(kept[part] ?? .center)
             case .noFilm: .noFilm
             case .stitch: .step(.stitch)
             case .undo: .undo
@@ -117,7 +130,7 @@ struct PhoneEditReader {
             try await LanguageModelSession(model: .default, instructions: instructions).respond(to: question, generating: type, options: GenerationOptions(samplingMode: .greedy)).content
         }
         let lines = try await ask(EditQuestion.instructions, EditQuestion.words(said), EditQuestion.Lines.self).tools; var degrees = 0
-        if lines.contains(where: { $0.tool == .turn }) { let turn = try await ask("How far do they want the photo turned?", said[0], EditQuestion.Turning.self); degrees = turn.clockwise ? turn.degrees : -turn.degrees }
+        if lines.contains(where: { EditQuestion.isTurn($0.tool) }) { degrees = try await ask("How far do they want the photo turned? \(EditQuestion.degreesMeaning), such as for \"a bit\".", said[0], EditQuestion.Turning.self).degrees }
         let wishes = EditQuestion.wishes(lines, degrees: degrees)
         return Self.withFilm(said.lazy.compactMap { NoteParser().parse($0).steps.first(where: Self.isFilm) }.first, wishes)
     }
@@ -136,7 +149,7 @@ extension GeminiReader {
         func choice(_ values: [String], _ what: String) -> [String: Any] { ["type": "string", "enum": values, "description": what] }
         let line: [String: Any] = ["type": "object", "required": ["tool", "part", "amount", "degrees"], "properties": [
             "tool": choice(Q.Tool.allCases.map(\.rawValue), "The tool"), "part": choice(Q.Part.allCases.map(\.rawValue), "What it works on: everything, unless they name a part or a color"),
-            "amount": choice(Q.Amount.allCases.map(\.rawValue), "How much: normal unless they say"), "degrees": ["type": "integer", "description": "Only for turn: degrees, clockwise above 0, otherwise 0"]] as [String: Any]]
+            "amount": choice(Q.Amount.allCases.map(\.rawValue), "How much: normal unless they say"), "degrees": ["type": "integer", "description": "Only for turnRight and turnLeft. \(Q.degreesMeaning)"]] as [String: Any]]
         return try request(system: Q.instructions, input: [["type": "text", "text": Q.words(said)]], schema: ["type": "object", "required": ["tools"], "properties": ["tools": ["type": "array", "items": line]]], within: 12)
     }
     func edits(_ said: [String]) async throws -> [Wish] { try Self.wishes(from: try await answer(to: editRequest(said))) }
@@ -144,7 +157,7 @@ extension GeminiReader {
         struct Answer: Decodable { struct Turn: Decodable { var degrees: Int? }; var tools: [EditQuestion.Line], turns: [Turn]; enum Key: CodingKey { case tools }
             init(from decoder: any Decoder) throws { let c = try decoder.container(keyedBy: Key.self); tools = try c.decode([EditQuestion.Line].self, forKey: .tools); turns = try c.decode([Turn].self, forKey: .tools) } }
         guard let a = try? JSONDecoder().decode(Answer.self, from: Data(json.utf8)), a.tools.count <= 12 else { throw ReaderTrouble.noAnswer("Gemini") }
-        let degrees = zip(a.tools, a.turns).first { $0.0.tool == .turn }?.1.degrees ?? 0
+        let degrees = zip(a.tools, a.turns).first { EditQuestion.isTurn($0.0.tool) }?.1.degrees ?? 0
         return EditQuestion.wishes(a.tools, degrees: min(max(degrees, -180), 180))
     }
 }

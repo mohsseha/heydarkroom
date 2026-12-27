@@ -88,18 +88,59 @@ import Testing
         let more = try await room.develop(job([.straighten, .crop(.square), .tune(Tweak(.light, .sky, -70))]), quick: true); #expect(more.after != quick.after && more.full != quick.full)
         #expect(Versions.Part(.main, type: "public.heic", name: "DSC1-Straight-Square-Tuned.heic").isOurs)
     }
+    /// "Turn it a bit so the eyes line up": what's level is measured, never guessed, and a turn by hand doesn't spoil it.
+    @Test func turnsAsYouMeanIt() {
+        func lines(_ list: [(EditQuestion.Tool, EditQuestion.Part, EditQuestion.Amount)], _ degrees: Int = 0) -> [Wish] { EditQuestion.wishes(list.map { .init(tool: $0.0, part: $0.1, amount: $0.2) }, degrees: degrees) }
+        #expect(lines([(.turnRight, .everything, .aLittle), (.straighten, .eyes, .normal)]) == [.step(.levelEyes)]); #expect(lines([(.straighten, .everything, .normal)]) == [.step(.straighten)])
+        #expect(lines([(.turnLeft, .everything, .aLittle)]) == [.step(.turn(-2))]); #expect(lines([(.turnRight, .everything, .normal)]) == [.step(.turn(90))]); #expect(lines([(.turnLeft, .everything, .aLittle)], 5) == [.step(.turn(-5))])
+        #expect(lines([(.xpan, .everything, .normal), (.keep, .eyes, .normal)]) == [.step(.xpan), .keep(.eyes)])
+        var one = job([.turn(92), .xpan]); one.take([.step(.straighten)]); #expect(one.steps == [.straighten, .turn(90), .xpan], "still on its side, but no longer crooked")
+        one.take([.step(.levelEyes)]); #expect(one.steps == [.levelEyes, .xpan], "eyes know which way is up")
+        one.take([.step(.closer(.eyes, 35)), .step(.closer(.eyes, 35)), .step(.mirror)]); #expect(one.steps == [.levelEyes, .mirror, .closer(.eyes, 70), .xpan]); one.take([.wholePhoto, .step(.mirror)]); #expect(one.steps == [.levelEyes])
+    }
+    /// 102 people who agreed to be test pictures. Never in git, so elsewhere this is skipped.
+    static let faces = ((try? FileManager.default.contentsOfDirectory(at: URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../test_photos/eyes_samples/london/neutral_front").standardizedFileURL, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "jpg" }.sorted { $0.path < $1.path }
+    @Test(.enabled(if: !faces.isEmpty)) func levelsTheEyes() async throws {
+        var worst = 0.0, sum = 0.0, count = 0
+        for file in Self.faces.enumerated().filter({ $0.offset % 12 == 0 }).map(\.element) {
+            let photo = try PhotoFile.open(file)
+            func tilt(_ image: CIImage) async throws -> Double { try #require(await Scene.eyeTilt(of: image, context: context), "\(file.lastPathComponent)") }
+            for turn in [-20.0, -8, -3, 3, 8, 93, 178, -90] {
+                let crooked = photo.turned(turn), left = try await tilt(crooked.turned(tilt(crooked)))
+                worst = max(worst, abs(left)); sum += abs(left); count += 1; if abs(left) > 1 { print("EYES \(file.lastPathComponent) turned \(turn): \(left) left") }
+            }
+        }
+        print("EYES: \(count) photos, off by \(sum / Double(count)) degrees on average, \(worst) at worst"); #expect(worst < 1.5 && sum / Double(count) < 0.5)
+    }
+    @Test(.enabled(if: !faces.isEmpty)) func goesInOnTheEyes() async throws {
+        let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
+        let room = room(dir), frame = Frame(id: "face", jpeg: Self.faces[0], capturedAt: .now); func job(_ steps: [Step], _ keep: Placement = .automatic) -> Job { Job(id: "f", frames: [frame], steps: steps.inOrder, placement: keep) }
+        func eyes(_ made: Developed) async throws -> CGPoint { let f = try #require(await Scene.faces(in: PhotoFile.open(made.after), context: context).first); return CGPoint(x: (f.left.x + f.right.x) / 2, y: (f.left.y + f.right.y) / 2) }
+        let square = try await room.develop(job([.crop(.square)], .eyes), quick: true); #expect(abs(try await eyes(square).y - 0.5) < 0.05, "in the middle"); #expect(square.warnings.isEmpty)
+        let close = try await room.develop(job([.closer(.eyes, 25)]), quick: true), full = try await room.develop(job([.closer(.eyes, 25)])), at = try await eyes(close), big = try await eyes(full)
+        // So close that no whole face is left to find, and still the strip knows where the eyes are.
+        let strip = try await room.develop(job([.levelEyes, .closer(.eyes, 70), .xpan]), quick: true); #expect(strip.warnings.isEmpty && abs((strip.strip?.position ?? 9) - 0.5) < 0.1, "\(strip.warnings) \(strip.strip?.position ?? 9)")
+        #expect(abs(at.x - 0.5) < 0.06 && abs(at.y - 0.5) < 0.06, "\(at)"); #expect(abs(at.x - big.x) < 0.01 && abs(at.y - big.y) < 0.01, "what you see is what you save")
+        // Only the eyes get brighter, and only what's behind the person gets darker.
+        let plain = try PhotoFile.open(Self.faces[0]), found = try #require(await Scene.faces(in: plain, context: context).first), chin = CGRect(x: found.box.midX - 0.03, y: 1 - found.box.minY - 0.04, width: 0.06, height: 0.03), eye = CGRect(x: found.left.x - 0.01, y: 1 - found.left.y - 0.01, width: 0.02, height: 0.02), wall = CGRect(x: 0.01, y: 0.02, width: 0.05, height: 0.05)
+        func change(_ made: Developed, _ part: CGRect) throws -> Float { log2(light(color(try PhotoFile.open(made.after), part)) / light(color(plain, part))) }
+        let bright = try await room.develop(job([.tune(Tweak(.light, .eyes, 35))]), quick: true); #expect(try change(bright, eye) > 0.3 && abs(change(bright, chin)) < 0.03 && abs(change(bright, wall)) < 0.03)
+        let behind = try await room.develop(job([.tune(Tweak(.light, .background, -35))]), quick: true); #expect(try change(behind, wall) < -0.3 && abs(change(behind, chin)) < 0.05)
+        let face = try await room.develop(job([.tune(Tweak(.light, .face, 35))]), quick: true); #expect(try change(face, chin) > 0.1 && abs(change(face, wall)) < 0.03)
+    }
     @Test func withoutASkyItSaysSo() async throws {
         let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let wall = CIImage(color: CIColor(red: 0.9, green: 0.9, blue: 0.92)).cropped(to: CGRect(x: 0, y: 0, width: 900, height: 600)), file = dir.appending(path: "wall.jpg"); try context.writeJPEGRepresentation(of: wall, to: file, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
         let made = try await room(dir).develop(Job(id: "w", frames: [Frame(id: "wall", jpeg: file, capturedAt: .now)], steps: [.straighten, .tune(Tweak(.light, .sky, -70)), .tune(Tweak(.light, .people, 35))]), quick: true)
-        #expect(made.warnings.count == 3, "\(made.warnings)"); let d = color(try PhotoFile.open(made.after)) - color(try PhotoFile.open(file)); #expect(abs(d.y) < 0.01, "and leaves it alone")
+        #expect(made.warnings.count == 3, "\(made.warnings)"); let none = try await room(dir).develop(Job(id: "x", frames: [Frame(id: "wall", jpeg: file, capturedAt: .now)], steps: [.levelEyes, .closer(.face, 35), .xpan], placement: .eyes), quick: true); #expect(none.warnings.count == 3 && !none.isUntouched, "\(none.warnings)")
+        let d = color(try PhotoFile.open(made.after)) - color(try PhotoFile.open(file)); #expect(abs(d.y) < 0.01, "and leaves it alone")
     }
     /// Gemini gets the words and the list of tools, nothing about the photo, and is told not to keep it.
     @Test func geminiGetsOnlyWords() throws {
         let sent = try #require(try GeminiReader(model: "m", key: "k").editRequest(["darker sky"]).httpBody), body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
         #expect(Set(body.keys) == ["model", "store", "system_instruction", "input", "response_format"] && body["store"] as? Bool == false); #expect(body["input"] as? [[String: String]] == [["type": "text", "text": "They said: “darker sky”"]])
-        #expect(try GeminiReader.wishes(from: #"{"tools":[{"tool":"darker","part":"sky","amount":"aLot","degrees":0},{"tool":"turn","part":"everything","amount":"normal","degrees":-5},{"tool":"square","part":"everything","amount":"normal","degrees":0}]}"#) == [.step(.tune(Tweak(.light, .sky, -70))), .step(.turn(-5)), .step(.crop(.square))])
+        #expect(try GeminiReader.wishes(from: #"{"tools":[{"tool":"darker","part":"sky","amount":"aLot","degrees":0},{"tool":"turnLeft","part":"everything","amount":"normal","degrees":5},{"tool":"square","part":"everything","amount":"normal","degrees":0}]}"#) == [.step(.tune(Tweak(.light, .sky, -70))), .step(.turn(-5)), .step(.crop(.square))])
         #expect(throws: ReaderTrouble.noAnswer("Gemini")) { try GeminiReader.wishes(from: #"{"tools":[{"tool":"delete","part":"sky","amount":"aLot","degrees":0}]}"#) }
         #expect(EditQuestion.Part.allCases.map(\.rawValue) == Tweak.Part.allCases.map(\.rawValue))
         for tool in EditQuestion.Tool.allCases where tool != .cannot { #expect(EditQuestion.wishes([.init(tool: tool, part: .everything, amount: .normal)], degrees: 3) != [.cannot], "\(tool)") }

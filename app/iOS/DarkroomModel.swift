@@ -303,7 +303,7 @@ final class DarkroomModel {
     }
     /// You said or typed what to do. It goes on top of what's there, and Undo takes it back. Returns why not, when it can't.
     func tell(_ picture: Picture, _ said: [String]) async -> String? {
-        let wishes: [Wish], limit = "I can't do that. I can change light, contrast, warmth and color, straighten, crop, and put a film on."
+        let wishes: [Wish], limit = "I can't do that. I can change light, contrast, warmth and color, straighten, turn, crop, and put a film on."
         do { wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? Keychain.key(for: .gemini) : nil) } catch { return error.localizedDescription }
         let steps = wishes.compactMap { if case .step(let step) = $0 { step } else { nil } }, isOne = steps.contains(.stitch) || steps.contains(.pickEyes)
         if wishes.isEmpty { return "I didn't catch that." }

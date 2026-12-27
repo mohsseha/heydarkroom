@@ -34,7 +34,7 @@ the clouds are blown out, get them back	Darker (sky|highlights)
 make it feel like golden hour	Warmer;?;?
 colder, like winter morning	Cooler;?;?
 moody	Darker|Paler|More contrast;?;?;?
-faces are too dark	Brighter people
+faces are too dark	Brighter (people|face)
 crop it four by five	4 × 5
 sixteen by nine	16 × 9
 turn it two degrees clockwise	Turned 2
@@ -44,7 +44,7 @@ high contrast black and white, square	Acros|Tri-X;More contrast;Square
 don't crop it	cannot|wholePhoto
 um can you make the reds a little stronger and level it	Stronger reds 15;Straight
 bring the exposure down a touch and make it wide like the xpan	Darker -15;XPan
-her skin looks too red	(Paler|Cooler) (reds|people);?
+her skin looks too red	(Paler|Cooler) (reds|people|face);?
 give me more drama in the clouds	More contrast in the (sky|highlights)|Darker (sky|highlights);?;?
 rotate it five degrees to the left	Turned -5
 the horizon isn't straight	Straight
@@ -61,3 +61,19 @@ make it look like a rainy Monday	Cooler|Paler|Darker|Softer;?;?;?
 Tri X with the foliage lighter	Tri-X;Brighter greens
 the snow looks blue, fix that	Warmer|Paler blues;?
 turn the sky down and the ground up	Darker sky;Brighter ground
+rotate the picture slightly so that the eyes are perfectly aligned	Eyes level
+Rotate the picture slightly so that the eyes are perfectly aligned.	Eyes level
+make sure her eyes are level	Eyes level
+tilt it until both eyes line up	Eyes level;?
+rotate it a little to the left	Turned -2
+turn it a bit clockwise	Turned 2
+rotate it ninety degrees to the right	Turned 90
+it's upside down, flip it the right way up	Turned (180|-180)
+mirror it	Mirrored
+crop in closer on her face	Closer on the face
+zoom in a little	Closer
+make it an xpan right across the eyes	XPan;^eyes$
+square, with the face in the middle	Square;^face$
+make her eyes a little brighter	Brighter eyes 15
+darken everything behind him	Darker background
+straighten the horizon and go in a bit tighter	Straight;Closer.*

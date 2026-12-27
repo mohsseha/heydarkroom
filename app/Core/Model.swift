@@ -104,8 +104,8 @@ extension Film {
 
 public enum Step: Hashable, Codable, Sendable {
     case pickEyes, stitch, xpan, look(Film)
-    /// Straighten finds what should be level. Turn is by degrees, clockwise.
-    case straighten, turn(Double), crop(Crop), tune(Tweak)
+    /// Straighten goes by the horizon, levelEyes by the eyes: both measure how far to turn. Turn is by hand, in degrees, clockwise.
+    case straighten, levelEyes, turn(Double), mirror, closer(Tweak.Part, Int), crop(Crop), tune(Tweak)
 
     public var title: String {
         switch self {
@@ -114,25 +114,28 @@ public enum Step: Hashable, Codable, Sendable {
         case .xpan: "XPan"
         case .look(let film): film.title
         case .straighten: "Straight"
+        case .levelEyes: "Eyes level"
         case .turn: "Turned"
+        case .mirror: "Mirrored"
+        case .closer(let part, _): part == .everything ? "Closer" : "Closer on the \(part.rawValue)"
         case .crop(let shape): shape.title
         case .tune(let tweak): tweak.title
         }
     }
     /// As it's written in the name of a finished picture, where a hyphen stands between two steps: "TriX".
-    var fileName: String { switch self { case .tune: "Tuned"; case .crop(let shape): shape == .square ? "Square" : "Crop"; default: title.filter { $0.isLetter || $0.isNumber } } }
-    /// Turns the photo, by itself or by how much you said.
-    var isTurn: Bool { switch self { case .straighten, .turn: true; default: false } }
+    var fileName: String { switch self { case .tune: "Tuned"; case .closer: "Closer"; case .crop(let shape): shape == .square ? "Square" : "Crop"; default: title.filter { $0.isLetter || $0.isNumber } } }
+    /// Moves things in the photo before it's cropped to a shape.
+    var isMove: Bool { switch self { case .straighten, .levelEyes, .turn, .mirror, .closer: true; default: false } }
     /// Changes the photo in a way its file name doesn't tell.
-    public var hasDetails: Bool { switch self { case .straighten, .turn, .tune: true; default: false } }
+    public var hasDetails: Bool { switch self { case .tune: true; default: isMove } }
     /// The work always happens in this order, whatever order it was said in.
     var order: Int {
-        switch self { case .pickEyes: 0; case .stitch: 1; case .straighten: 2; case .turn: 3; case .xpan, .crop: 4; case .tune: 5; case .look: 6 }
+        switch self { case .pickEyes: 0; case .stitch: 1; case .straighten, .levelEyes: 2; case .turn: 3; case .mirror: 4; case .closer: 5; case .xpan, .crop: 6; case .tune: 7; case .look: 8 }
     }
 }
 
 /// Which part of the photo stays when it's cropped, when you said so.
-public enum Placement: String, Codable, Sendable { case automatic, keepTop, keepBottom, center }
+public enum Placement: String, Codable, Sendable { case automatic, keepTop, keepBottom, center, face, eyes }
 
 /// What you asked for, tied to exact frames.
 public struct Job: Identifiable, Hashable, Sendable, Codable {

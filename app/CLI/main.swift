@@ -52,7 +52,7 @@ do {
         let room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: URL(filePath: NSTemporaryDirectory()).appending(path: "wishes.json")), work: URL(filePath: NSTemporaryDirectory()))
         for (i, line) in try String(contentsOf: card, encoding: .utf8).split(separator: "\n").filter({ !$0.hasPrefix("#") }).enumerated() where i % every == from {
             let part = line.split(separator: "\t").map(String.init), heard = value("--clips") == nil ? [part[0]] : (try? await AppleTranscriber.forEdits.transcribe(URL(filePath: value("--clips")!).appending(path: "\(i).m4a"))) ?? [], began = Date.now, got = (try? await room.wishes(heard, gemini: key)) ?? []
-            let words = got.map { switch $0 { case .step(.tune(let t)): "\(t.title) \(t.amount)"; case .step(.turn(let d)): "Turned \(Int(d))"; case .step(let step): step.title; case .keep(let place): place.rawValue; default: "\($0)" } }
+            let words = got.map { switch $0 { case .step(.tune(let t)): "\(t.title) \(t.amount)"; case .step(.turn(let d)): "Turned \(Int(d))"; case .step(.closer(let part, let amount)): "\(Step.closer(part, amount).title) \(amount)"; case .step(let step): step.title; case .keep(let place): place.rawValue; default: "\($0)" } }
             // Each part finds its own tool, and nothing may be left over.
             var left = words, isRight = part.count < 2; let wanted = part.count < 2 ? [] : part[1].split(separator: ";").map(String.init), extra = wanted.filter { $0 == "?" }.count
             let missing = wanted.filter { $0 != "?" }.filter { want in guard let at = left.firstIndex(where: { try! $0.contains(Regex(want)) }) else { return true }; left.remove(at: at); return false }
@@ -64,7 +64,7 @@ do {
     if args[0] == "edit", let out = value("--out") {          // "light sky -35; straighten; square; velvia" on one or more photos
         let steps: [Step] = args[1].split(separator: ";").compactMap { let w = $0.split(separator: " ").map(String.init)
             if let knob = Tweak.Knob(rawValue: w[0]) { return .tune(Tweak(knob, Tweak.Part(rawValue: w[1])!, Int(w[2])!)) }
-            return w[0] == "straighten" ? .straighten : w[0] == "turn" ? .turn(Double(w[1])!) : w[0] == "xpan" ? .xpan : Crop(rawValue: w[0]).map(Step.crop) ?? Film(rawValue: w[0]).map(Step.look) }.inOrder
+            return w[0] == "straighten" ? .straighten : w[0] == "eyes" ? .levelEyes : w[0] == "mirror" ? .mirror : w[0] == "closer" ? .closer(Tweak.Part(rawValue: w[1])!, Int(w[2])!) : w[0] == "turn" ? .turn(Double(w[1])!) : w[0] == "xpan" ? .xpan : Crop(rawValue: w[0]).map(Step.crop) ?? Film(rawValue: w[0]).map(Step.look) }.inOrder
         let shelf = FilmShelf(folder: FileManager.default.temporaryDirectory.appending(path: "heydarkroom-edit-films")); if shelf.available.isEmpty, let films = value("--films") { try shelf.import(from: URL(filePath: films)) }
         let work = FileManager.default.temporaryDirectory.appending(path: "heydarkroom-edit-\(UUID().uuidString)"), room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: work.appending(path: "l.json")), work: work, shelf: shelf)
         defer { try? FileManager.default.removeItem(at: work) }
