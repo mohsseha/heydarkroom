@@ -52,7 +52,7 @@ do {
         var room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: URL(filePath: NSTemporaryDirectory()).appending(path: "wishes.json")), work: URL(filePath: NSTemporaryDirectory()))
         if args.contains("--log") { room.onEvent = { print("  " + $0) } }
         for (i, line) in try String(contentsOf: card, encoding: .utf8).split(separator: "\n").filter({ !$0.hasPrefix("#") }).enumerated() where i % every == from {
-            let part = line.split(separator: "\t").map(String.init), heard = value("--clips") == nil ? [part[0]] : (try? await AppleTranscriber.forEdits.transcribe(URL(filePath: value("--clips")!).appending(path: "\(i).m4a"))) ?? [], began = Date.now, got = (try? await room.wishes(heard, gemini: key)) ?? []
+            let part = line.split(separator: "\t").map(String.init), heard = value("--clips") == nil ? [part[0]] : (try? await AppleTranscriber.forEdits.transcribe(URL(filePath: value("--clips")!).appending(path: "\(i).m4a"))) ?? [], began = Date.now, got = (try? await room.wishes(heard, gemini: key, debug: args.contains("--debug") ? ProcessInfo.processInfo.environment["GEMINI_API_KEY"] : nil)) ?? []
             let words = got.map(\.inDetail)
             // Each part finds its own tool, and nothing may be left over.
             var left = words, isRight = part.count < 2; let wanted = part.count < 2 ? [] : part[1].split(separator: ";").map(String.init), extra = wanted.filter { $0 == "?" }.count
@@ -60,6 +60,7 @@ do {
             if !isRight { isRight = missing.isEmpty && left.count <= extra }
             count += 1; if isRight { good += 1 }; if !isRight || part.count < 2 { print("\(part[0])  \(heard == [part[0]] ? "" : "heard \(heard)")  ->  \(words.joined(separator: ", "))   \(String(format: "%.1f", Date.now.timeIntervalSince(began))) s") }
         }
+        if args.contains("--debug") { try await Task.sleep(for: .seconds(8)) }          // the other one may still be thinking
         print("\(good) of \(count)"); exit(0)
     }
     if args[0] == "edit", let out = value("--out") {          // "light sky -35; straighten; square; velvia" on one or more photos

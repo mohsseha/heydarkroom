@@ -25,6 +25,8 @@ enum EditQuestion {
     @Generable struct Turning { @Guide(description: degreesMeaning, .range(0...180)) var degrees: Int }
     static let degreesMeaning = "The number of degrees they say. 90 for a quarter turn or on its side, 180 for upside down. 0 when they give no number"
 
+    /// Tells one wording of the instructions from another in the log.
+    static let tag = String(Darkroom.seed(instructions), radix: 36).suffix(3)
     static let instructions = """
         You are a master darkroom printer. A photographer looks at one photo and says what they want. You do it with a few general tools, and you decide how to combine them. Speech recognition may have misheard a word: go by the sound and the sense ("straiten" is straighten, "expand" or "X pan" is xpan, "valve ya" is velvia).
 
@@ -172,23 +174,26 @@ extension GeminiReader {
 extension Darkroom {
     /// What you want done to the picture on screen. Gemini only when you chose it, and then the phone still helps out when there's no signal.
     /// `versions` are what you typed, or what each speech engine heard.
-    public func wishes(_ versions: [String], gemini key: String? = nil) async throws -> [Wish] {
+    /// `debug` is a Gemini key, or empty: then the one you didn't pick is asked as well, only for the log, to see which did better.
+    public func wishes(_ versions: [String], gemini key: String? = nil, debug spare: String? = nil) async throws -> [Wish] {
         var said: [String] = []; for one in versions.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !one.isEmpty && !said.contains(one) { said.append(one) }
         guard let longest = said.map({ NoteParser.tokens($0).count }).max() else { return [] }
-        onEvent?("you said " + said.map { "“\($0)”" }.joined(separator: " or "))
+        onEvent?("you said " + said.map { "“\($0)”" }.joined(separator: " or ") + " (prompt \(EditQuestion.tag))")
         // An engine that missed half of it may be left with words that are plain, but not all you said.
         if let known = said.lazy.filter({ NoteParser.tokens($0).count > longest - 2 }).compactMap(parser.wishes).first { onEvent?("plain words, no model needed"); return known }
         // The log says which model it was, also when one had to step in for the other.
-        func by(_ who: String, _ work: ((String) -> Void) async throws -> [Wish]) async throws -> [Wish] {
+        @Sendable func by(_ who: String, _ work: ((String) -> Void) async throws -> [Wish]) async throws -> [Wish] {
             let began = Date.now; func took() -> String { String(format: "%.1f s", Date.now.timeIntervalSince(began)) }
             do { return try await work { onEvent?("\(who) said, in \(took()): \($0)") } } catch { onEvent?("\(who) failed after \(took()): \(Self.kind(of: error))"); throw error }
         }
-        func apple() async throws -> [Wish] { try await by("Apple") { try await PhoneEditReader().read(said, answer: $0) } }
+        let words = said
+        @Sendable func apple(_ note: String = "") async throws -> [Wish] { try await by(note + "Apple") { try await PhoneEditReader().read(words, answer: $0) } }
+        @Sendable func gemini(_ key: String, _ note: String = "") async throws -> [Wish] { let it = GeminiReader(model: "gemini-3.5-flash-lite", key: key); return try await by(note + it.model) { try await it.edits(words, answer: $0) } }
         if let key, !key.isEmpty {
-            let gemini = GeminiReader(model: "gemini-3.5-flash-lite", key: key)
-            do { return try await by(gemini.model) { try await gemini.edits(said, answer: $0) } } catch let stop as CancellationError { throw stop } catch { guard let mine = try? await apple() else { throw error }; return mine }
+            do { let mine = try await gemini(key); if spare != nil { Task { _ = try? await apple("debug: ") } }; return mine } catch let stop as CancellationError { throw stop } catch { guard let mine = try? await apple() else { throw error }; return mine }
         }
-        return try await apple()
+        let mine = try await apple(); if let spare, !spare.isEmpty { Task { _ = try? await gemini(spare, "debug: ") } }
+        return mine
     }
     /// "offline", "refused": the kind of trouble, without a word of what was sent or answered.
     static func kind(of error: any Error) -> String { String("\(error)".prefix { $0.isLetter }) }

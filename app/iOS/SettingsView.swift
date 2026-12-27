@@ -9,6 +9,7 @@ struct SettingsView: View {
     @State private var listener = Listener.chosen
     @State private var backup = Backup.chosen
     @AppStorage(PhotoLibrary.fillsPlaces) private var fillsPlaces = true
+    @AppStorage(Listener.debugs) private var debugs = false
 
     var body: some View {
         NavigationStack {
@@ -26,6 +27,10 @@ struct SettingsView: View {
                 Section { Toggle("Fill in missing places", isOn: $fillsPlaces).tint(Color.safelight) } footer: {
                     Text("Worked out on this phone, from other photos you took around the same time.")
                 }
+                Section { Toggle("Debug", isOn: $debugs).tint(Color.safelight) } footer: {
+                    Text("Asks both Gemini and Apple what you meant, and writes down what each said, on this phone. You still get the answer of the one you picked.")
+                }
+                if debugs, listener != .gemini, backup.company != .gemini { KeySection(company: .gemini, model: .geminiLight) }
             }
             .scrollContentBackground(.hidden).background(Color.room)
             .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
@@ -82,6 +87,7 @@ private struct KeySection: View {
 }
 
 extension Listener {
+    static let debugs = "debugsListening"
     static var chosen: Listener {
         get { UserDefaults.standard.string(forKey: "listener").flatMap(Listener.init) ?? .apple }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "listener") }

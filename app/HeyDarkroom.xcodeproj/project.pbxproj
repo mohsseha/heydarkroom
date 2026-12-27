@@ -54,6 +54,7 @@
 		36443D11FAD3F2ECB7668314 /* HeyDarkroomUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HeyDarkroomUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C3E4D0B3523D895D5264D8B /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		60878D4A4EC2F62697BDD83C /* DarkroomModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DarkroomModel.swift; sourceTree = "<group>"; };
+		695B8042247A48FA36082827 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6FA5EA140DAEDC972445B75B /* Driver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Driver.swift; sourceTree = "<group>"; };
 		7621C3AC8F9E4E0B841968DC /* CardUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardUITests.swift; sourceTree = "<group>"; };
 		79DC5DE28A0B529237D33DF6 /* HeyDarkroomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeyDarkroomApp.swift; sourceTree = "<group>"; };
@@ -125,6 +126,7 @@
 				79DC5DE28A0B529237D33DF6 /* HeyDarkroomApp.swift */,
 				4C3E4D0B3523D895D5264D8B /* HomeView.swift */,
 				D09EFA2A5D030A8BED4A26EC /* HowView.swift */,
+				695B8042247A48FA36082827 /* Info.plist */,
 				F1E5F244DE817202F2B85B6F /* Loupe.swift */,
 				EE4D3CA2AC3DD71F83222DCF /* PhotoLibrary.swift */,
 				358503CC05B5AE8278F402DB /* PhotosSaver.swift */,
@@ -406,6 +408,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				EXCLUDED_SOURCE_FILE_NAMES = Samples;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = iOS/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = HeyDarkroom;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "HeyDarkroom listens after you tap Say it, until you stop talking. The recording stays on this phone and is deleted right away.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "HeyDarkroom adds your finished pictures to Photos.";
@@ -498,6 +501,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = iOS/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = HeyDarkroom;
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "HeyDarkroom listens after you tap Say it, until you stop talking. The recording stays on this phone and is deleted right away.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "HeyDarkroom adds your finished pictures to Photos.";

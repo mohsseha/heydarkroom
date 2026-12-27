@@ -28,6 +28,7 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: HeyDarkroom
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        INFOPLIST_FILE: iOS/Info.plist          # only what Xcode has no setting for
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "HeyDarkroom shows your photos so you can edit them. They stay on this phone, and none is deleted unless you say so."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "HeyDarkroom adds your finished pictures to Photos."

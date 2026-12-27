@@ -46,6 +46,12 @@ import XCTest
         }
         app.buttons["Close"].tap(); app.terminate(); app.launch(); see(app.buttons["More"], 30); app.buttons["More"].tap(); app.buttons["Settings"].tap()
         let gemini = button("Gemini 3.5 Flash-Lite"); see(gemini); XCTAssert(gemini.isSelected, "remembered"); let none = button("Ask me"); none.tap(); XCTAssert(none.isSelected); XCTAssertFalse(app.secureTextFields.firstMatch.exists)
+        // Debug asks both, so Gemini's key can be put in even while the phone listens.
+        let debug = app.switches["Debug"]; for _ in 0..<4 where !debug.isHittable { app.swipeUp() }; sleep(1)
+        if debug.value as? String == "1" { debug.switches.firstMatch.tap(); waitFor("debug starts off", debug, "value == '0'", 5) }          // left on by a run that was cut short
+        debug.switches.firstMatch.tap(); waitFor("debug is on", debug, "value == '1'", 5); keep("debug on")
+        for _ in 0..<3 where !app.secureTextFields.firstMatch.exists { app.swipeUp() }; XCTAssertEqual(app.secureTextFields.count, 1, "a place for the key"); keep("debug, a place for the key")
+        for _ in 0..<3 where !debug.isHittable { app.swipeDown() }; sleep(1); debug.switches.firstMatch.tap(); waitFor("debug is off", debug, "value == '0'", 5)
     }
     func testClosingThrowsTheEditAway() {
         open("Cole"); app.buttons["B&W"].tap(); waitFor("developed", button("Save to Photos"), "isEnabled == true"); app.buttons["Cancel"].tap()

@@ -160,7 +160,7 @@ import Testing
         try context.writeJPEGRepresentation(of: CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 900, height: 600)), to: file, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
         var job = Job(id: "Our secret", frames: [Frame(id: "Our secret", jpeg: file, capturedAt: .now)], steps: []); job.take(try await room.wishes(["Expand", "XPan"])); job.take([.step(.levelEyes), .step(.turn(-4))])
         _ = try await room.develop(job, quick: true); let log = events.all
-        #expect(log.count == 3 && log[0] == "you said “Expand” or “XPan”" && log[1].hasPrefix("plain words"), "\(log)")
+        #expect(log.count == 3 && log[0] == "you said “Expand” or “XPan” (prompt \(EditQuestion.tag))" && log[1].hasPrefix("plain words"), "\(log)")
         for part in ["shown [", "Eyes level, Turned -4, XPan", "from picture", "no faces", "warning: Couldn't find any eyes", "crop at "] { #expect(log[2].contains(part), "\(part): \(log[2])") }
         #expect(!log.joined().contains("secret") && !log.joined().contains("/"), "\(log)")
         // A join names the photo that's blurry, or where the focus moved.

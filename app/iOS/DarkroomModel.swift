@@ -311,7 +311,8 @@ final class DarkroomModel {
     }
     private func carryOut(_ said: [String], on picture: Picture) async throws -> String? {
         let wishes: [Wish], limit = "I can't do that. I can change light, contrast, warmth and color, straighten, turn, crop, and put a film on."
-        wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? Keychain.key(for: .gemini) : nil)
+        let key = Keychain.key(for: .gemini)
+        wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? key : nil, debug: UserDefaults.standard.bool(forKey: Listener.debugs) ? key ?? "" : nil)
         let steps = wishes.compactMap { if case .step(let step) = $0 { step } else { nil } }, isOne = steps.contains(.stitch) || steps.contains(.pickEyes)
         if wishes.isEmpty { return "I didn't catch that." }
         if wishes.allSatisfy({ $0 == .cannot }) { return limit }
