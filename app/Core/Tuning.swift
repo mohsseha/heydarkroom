@@ -43,7 +43,26 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
         let small = PhotoFile.shrink(picture, to: size); guard let cg = context.createCGImage(small, from: small.extent.integral) else { return [] }
         return await faces(in: cg)
     }
+    /// A face that fills the picture is missed, or its eyes put in the wrong place, unless there's some room around it. So give it some.
     static func faces(in cg: CGImage) async -> [Face] {
+        let plain = await look(at: cg); if let near = plain.map({ max($0.box.width, $0.box.height) }).max(), near < 0.5 { return plain }
+        let close = await framed(cg, 0.5); return close.isEmpty ? await framed(cg, 1) : close
+    }
+    /// The same picture on gray paper, with an edge given in shares of its long side.
+    private static func framed(_ cg: CGImage, _ share: Double) async -> [Face] {
+        let w = Double(cg.width), h = Double(cg.height), edge = (max(w, h) * share).rounded(), W = w + 2 * edge, H = h + 2 * edge
+        guard let paper = CGContext(data: nil, width: Int(W), height: Int(H), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return [] }
+        paper.setFillColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1); paper.fill(CGRect(x: 0, y: 0, width: W, height: H)); paper.draw(cg, in: CGRect(x: edge, y: edge, width: w, height: h))
+        guard let framed = paper.makeImage() else { return [] }
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        func home(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x * W - edge) / w, y: (p.y * H - edge) / h) }
+        return await look(at: framed).compactMap { face in
+            let left = home(face.left), right = home(face.right), corner = home(face.box.origin)
+            guard whole.contains(left), whole.contains(right) else { return nil }
+            return Face(box: CGRect(x: corner.x, y: corner.y, width: face.box.width * W / w, height: face.box.height * H / h).intersection(whole), left: left, right: right)
+        }
+    }
+    private static func look(at cg: CGImage) async -> [Face] {
         let size = CGSize(width: cg.width, height: cg.height), found = (try? await FaceModels.landmarks().perform(on: cg)) ?? []
         return found.filter { $0.confidence > 0.5 }.compactMap { face in
             guard let marks = face.landmarks else { return nil }

@@ -93,7 +93,7 @@ One small language everywhere. Say how many photos, then what to do.
 - **Who picks the tools is your choice in Settings:** Apple's model on the phone (free, offline, the default) or Gemini (your key). Gemini gets your words and nothing else: no photo, no recording, no details. Without a signal, Apple's takes over.
 - **How well they do:** 20 new sentences, spoken by a computer voice and tried once: Gemini 18, Apple 13. Another 12 about turning, faces and crops, typed and tried once: Gemini 12, Apple 7. On the 78 in `tests/edits.tsv`, typed: Gemini 75, Apple 66. Apple's is good with plain requests, and wrong with a straight face on looser ones ("the snow looks blue, fix that"). That's what Undo is for. It never puts on a film you didn't name.
 - **The sky** is found by Apple's own cut-out on the phone, or by brightness between branches. No sky or no people in the picture? It says so and leaves that part alone.
-- **Straighten** goes by the horizon or long straight edges. If it finds neither, it says so. By the eyes, it comes within a quarter of a degree on average and 1 degree at worst (72 tries with 9 portraits from the Face Research Lab London Set, also on their side and upside down).
+- **Straighten** goes by the horizon or long straight edges. If it finds neither, it says so. By the eyes, it comes within about half a degree on portraits (21 from the Face Research Lab London Set, checked against the pupils). In tight close-ups with the forehead or chin cut off, also on their side, 127 of 144 came within 3 degrees, 0.8 on average.
 - **Not tried yet:** a real voice, outdoors, on the phone. The simulator can't turn speech into words.
 
 ## The edits

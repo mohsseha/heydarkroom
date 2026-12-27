@@ -112,6 +112,22 @@ import Testing
         }
         print("EYES: \(count) photos, off by \(sum / Double(count)) degrees on average, \(worst) at worst"); #expect(worst < 1.5 && sum / Double(count) < 0.5)
     }
+    /// A close-up with the forehead and chin cut off, lying on its side, with a strip and a film on it already.
+    @Test(.enabled(if: !faces.isEmpty)) func levelsACloseUp() async throws {
+        let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }; try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (i, file) in Self.faces.enumerated().filter({ $0.offset % 17 == 3 }) {
+            let photo = try PhotoFile.open(file), e = photo.extent, own = try #require(await Scene.eyeTilt(of: photo, context: context)), f = try #require(await Scene.faces(in: photo, context: context).first)
+            let l = CGPoint(x: e.minX + f.left.x * e.width, y: e.minY + f.left.y * e.height), r = CGPoint(x: e.minX + f.right.x * e.width, y: e.minY + f.right.y * e.height), d = hypot(l.x - r.x, l.y - r.y), tight = photo.cropped(to: CGRect(x: (l.x + r.x) / 2 - d, y: (l.y + r.y) / 2 - 1.35 * d, width: 2 * d, height: 1.9 * d).integral)
+            for (way, turn) in [(CGImagePropertyOrientation.up, 0.0), (.right, -90), (.left, 90)] {
+                let shot = tight.oriented(way), jpeg = dir.appending(path: "\(i)-\(turn).jpg"); try context.writeJPEGRepresentation(of: shot, to: jpeg, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+                let found = try #require(await Scene.eyeTilt(of: shot, context: context), "\(file.lastPathComponent) \(turn)"); #expect(abs(found - own - turn) < 4, "\(file.lastPathComponent) \(turn): \(found), not \(own + turn)")
+                var one = Job(id: "c\(i)\(turn)", frames: [Frame(id: "c\(i)\(turn)", jpeg: jpeg, capturedAt: .now)], steps: [.straighten, .turn(90), .xpan]); one.take([.step(.levelEyes)])
+                let made = try await room(dir).develop(one, quick: true); #expect(made.warnings.isEmpty, "\(made.warnings)")
+            }
+        }
+        // Lying on its side costs no more of the picture than standing up.
+        let wide = CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 900, height: 600)), a = wide.turned(5).extent, b = wide.turned(95).extent; #expect(abs(a.width * a.height / (b.width * b.height) - 1) < 0.02, "\(a) \(b)")
+    }
     @Test(.enabled(if: !faces.isEmpty)) func goesInOnTheEyes() async throws {
         let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
         let room = room(dir), frame = Frame(id: "face", jpeg: Self.faces[0], capturedAt: .now); func job(_ steps: [Step], _ keep: Placement = .automatic) -> Job { Job(id: "f", frames: [frame], steps: steps.inOrder, placement: keep) }
