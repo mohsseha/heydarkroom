@@ -122,6 +122,8 @@ public enum Step: Hashable, Codable, Sendable {
         case .tune(let tweak): tweak.title
         }
     }
+    /// The title with its number, for the log and the command line: "Turned -4".
+    public var inDetail: String { switch self { case .tune(let tweak): "\(title) \(tweak.amount)"; case .turn(let degrees): "Turned \(Int(degrees))"; case .closer(_, let amount): "\(title) \(amount)"; default: title } }
     /// As it's written in the name of a finished picture, where a hyphen stands between two steps: "TriX".
     var fileName: String { switch self { case .tune: "Tuned"; case .closer: "Closer"; case .crop(let shape): shape == .square ? "Square" : "Crop"; default: title.filter { $0.isLetter || $0.isNumber } } }
     /// Moves things in the photo before it's cropped to a shape.

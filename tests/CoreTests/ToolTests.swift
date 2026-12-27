@@ -1,5 +1,6 @@
 import CoreImage
 import Foundation
+import Synchronization
 import Testing
 @testable import HeyDarkroomCore
 
@@ -152,6 +153,23 @@ import Testing
         #expect(made.warnings.count == 3, "\(made.warnings)"); let none = try await room(dir).develop(Job(id: "x", frames: [Frame(id: "wall", jpeg: file, capturedAt: .now)], steps: [.levelEyes, .closer(.face, 35), .xpan], placement: .eyes), quick: true); #expect(none.warnings.count == 3 && !none.isUntouched, "\(none.warnings)")
         let d = color(try PhotoFile.open(made.after)) - color(try PhotoFile.open(file)); #expect(abs(d.y) < 0.01, "and leaves it alone")
     }
+    /// The log says what you asked, who understood it and what came of it, but not which photo it was, nor why a company said no.
+    @Test func theLogTellsWhatHappened() async throws {
+        let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); let file = dir.appending(path: "Our secret.jpg"), events = Said(); var room = room(dir); room.onEvent = { events.add($0) }
+        try context.writeJPEGRepresentation(of: CIImage(color: .gray).cropped(to: CGRect(x: 0, y: 0, width: 900, height: 600)), to: file, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        var job = Job(id: "Our secret", frames: [Frame(id: "Our secret", jpeg: file, capturedAt: .now)], steps: []); job.take(try await room.wishes(["Expand", "XPan"])); job.take([.step(.levelEyes), .step(.turn(-4))])
+        _ = try await room.develop(job, quick: true); let log = events.all
+        #expect(log.count == 3 && log[0] == "you said “Expand” or “XPan”" && log[1].hasPrefix("plain words"), "\(log)")
+        for part in ["shown [", "Eyes level, Turned -4, XPan", "from picture", "no faces", "warning: Couldn't find any eyes", "crop at "] { #expect(log[2].contains(part), "\(part): \(log[2])") }
+        #expect(!log.joined().contains("secret") && !log.joined().contains("/"), "\(log)")
+        // A join names the photo that's blurry, or where the focus moved.
+        let four = Job(id: "j", frames: ["DSC09001", "DSC09002", "Jun 1 12.00.05", "Jun 1 12.00.052"].map { Frame(id: "1/\($0)", jpeg: dir.appending(path: "\($0).jpg"), capturedAt: .now) }, steps: [.stitch])
+        for (i, frame) in four.frames.enumerated() { #expect(four.unnamed("\(ShotCheck.short(frame.name)) is blurry. Try 1/250 at 135 mm.") == "photo \(i + 1) is blurry. Try 1/250 at 135 mm.") }
+        #expect(four.unnamed("The focus moved at 09002. \(four.frames[2].id) \(four.frames[0].name)") == "The focus moved at photo 2. photo 3 photo 1"); #expect(four.unnamed("Something moved. Zoom in.") == "Something moved. Zoom in.")
+        #expect(Darkroom.kind(of: ReaderTrouble.refused("Gemini", "your key abc")) == "refused" && Darkroom.kind(of: ReaderTrouble.offline("Gemini")) == "offline")
+        #expect(GeminiReader.short(#"{"tools":[{"tool":"straighten","part":"eyes","amount":"normal","degrees":0},{"tool":"turnLeft","part":"everything","amount":"aLittle","degrees":3}]}"#) == "straighten eyes normal, turnLeft everything aLittle 3 degrees")
+    }
     /// Gemini gets the words and the list of tools, nothing about the photo, and is told not to keep it.
     @Test func geminiGetsOnlyWords() throws {
         let sent = try #require(try GeminiReader(model: "m", key: "k").editRequest(["darker sky"]).httpBody), body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
@@ -192,4 +210,11 @@ import Testing
         }
         let rambling = stops { _ in -15 + 0.0 }; #expect(rambling.at < 21)
     }
+}
+
+/// Keeps what the log was told.
+final class Said: Sendable {
+    private let lines = Mutex<[String]>([])
+    var all: [String] { lines.withLock { $0 } }
+    func add(_ line: String) { lines.withLock { $0.append(line) } }
 }

@@ -9,7 +9,7 @@ It works without a camera too. Open any photo, tap **Say it**, and talk: "straig
 Built for one person, one camera (Sony A7 IV) and one phone (iPhone 18 Pro Max). It may work on others. There is no service behind it and no support. [SPEC.md](SPEC.md) says how it all works, and how well.
 
 ## Your photos stay on your phone
-Apple's own speech and language models do the listening, on the phone, for free. The app never sends a photo to anyone. What you save goes to Apple Photos, and from there to your iCloud if you use it.
+Apple's own speech and language models do the listening, on the phone, for free. The app never sends a photo to anyone. What you save goes to Apple Photos, and from there to your iCloud if you use it. A short log of what you asked for stays on the phone too.
 
 ## Bring your own key, if you want one
 Gemini understands looser sentences than Apple's model does. Claude or Gemini can also help with camera notes that aren't clear. Both are off until you choose them in Settings and add your own key. Paste it, or fill it in from Apple's Passwords app. It's kept in the phone's Keychain. What each company gets is written next to the choice. On a free Gemini key, Google may read what it gets. No key comes with the app.

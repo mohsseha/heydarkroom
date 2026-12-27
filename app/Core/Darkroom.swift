@@ -88,6 +88,8 @@ public struct Darkroom: Sendable {
     let details = DetailShelf(), lights = LightShelf(), copying = CopyLine()
     /// Told how long each stage took, once for every picture made.
     public var onTimes: (@Sendable (String) -> Void)?
+    /// Told what you asked for a picture on screen, who understood it, and what was measured and done. Never which photo, never what's said on a clip, never a key.
+    public var onEvent: (@Sendable (String) -> Void)?
     /// For pictures that live in Photos and not on a card: makes the file a frame stands for, just before it's needed.
     /// They're in Photos already, so an edit is saved without another copy of the original.
     public var fetch: (@Sendable (Frame, Want) async throws -> Void)?
@@ -328,7 +330,7 @@ public struct Darkroom: Sendable {
         }
 
         var finder = finder, aim = job.placement
-        var image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene()
+        var image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene(), found: [String] = []
         do {
             if stitching { image = try await stitch(job, fitting, &warnings, &source) }
             else {
@@ -348,12 +350,14 @@ public struct Darkroom: Sendable {
                 // The same is done to the small one, so the next step finds things where they are by then.
                 func move(_ how: (CIImage) -> CIImage) { image = how(image); seen = how(seen) }
                 switch step {
-                case .straighten: if let turn = await Scene.tilt(of: seen, context: context) { move { $0.turned(turn) } } else { warnings.append("Nothing in it shows what's level, so it isn't straightened.") }
-                case .levelEyes: if let turn = await Scene.eyeTilt(of: seen, context: context) { move { $0.turned(turn) } } else { warnings.append("Couldn't find any eyes, so it isn't turned.") }
+                case .straighten: if let turn = await Scene.tilt(of: seen, context: context) { move { $0.turned(turn) }; found.append("horizon off by \(String(format: "%.1f", turn))°") } else { warnings.append("Nothing in it shows what's level, so it isn't straightened.") }
+                case .levelEyes:
+                    if onEvent != nil { found.append(Self.count(await Scene.faces(in: seen, context: context))) }
+                    if let turn = await Scene.eyeTilt(of: seen, context: context) { move { $0.turned(turn) }; found.append("eyes off by \(String(format: "%.1f", turn))°") } else { warnings.append("Couldn't find any eyes, so it isn't turned.") }
                 case .turn(let degrees): move { $0.turned(degrees) }
                 case .mirror: move { $0.mirrored() }
                 case .closer(let part, let amount):
-                    let faces = await Scene.faces(in: seen, context: context), box = Scene.box(of: part, faces)
+                    let faces = await Scene.faces(in: seen, context: context), box = Scene.box(of: part, faces); found.append(Self.count(faces))
                     if part != .everything, box == nil { warnings.append("Couldn't find \(part == .eyes ? "any eyes" : "a face"), so it isn't cropped closer.") }
                     else { let window = Scene.window(on: box, isThing: part != .everything, amount)
                         // This close there may be no whole face left to find, so remember where it is.
@@ -387,7 +391,7 @@ public struct Darkroom: Sendable {
                 if stitching { before = full }
             }
             image = shape.crop(image, position: choice.position)
-            strip = choice
+            strip = choice; found.append("crop at \(Int(choice.position * 100))%: \(choice.reason)")
         }
         // Grain goes on last, at the final size. The same note always gets the same grain.
         if let film = job.film { image = try Grain.add(to: image, strength: film.grain, seed: Self.seed(job.id + frame.name), monochrome: film.isMonochrome) }
@@ -395,7 +399,13 @@ public struct Darkroom: Sendable {
         let after = place.appending(path: "\(frame.name)-\(done)\(label).heic")
         try PhotoFile.write(image, to: after, metadata: details(copy, frame), context: context)
         if stitching, strip == nil { before = after; full = after }
+        let e = image.extent
+        if quick { onEvent?((["shown \(job.log)", "\(Int(e.width)) x \(Int(e.height)) from \(source.isRaw ? "raw" : "picture")"] + found + warnings.map { "warning: \(job.unnamed($0))" }).joined(separator: " | ")) }
         return Developed(job: job, frames: stitching ? job.frames : [frame], before: before, full: full, after: after, strip: strip, warnings: warnings + [source.inexact].compactMap(\.self), inexact: source.inexact, isFromRaw: source.isRaw, choices: choices)
+    }
+    private static func count(_ faces: [Scene.Face]) -> String {
+        guard let near = faces.map({ max($0.box.width, $0.box.height) }).max() else { return "no faces" }
+        return "\(faces.count) face\(faces.count == 1 ? "" : "s"), the nearest fills \(Int(near * 100))%"
     }
     /// What a picture turned out to be made from.
     private struct Source { var isRaw = false, inexact: String? }

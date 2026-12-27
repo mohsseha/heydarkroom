@@ -303,8 +303,15 @@ final class DarkroomModel {
     }
     /// You said or typed what to do. It goes on top of what's there, and Undo takes it back. Returns why not, when it can't.
     func tell(_ picture: Picture, _ said: [String]) async -> String? {
+        let before = picture.job.log
+        do {
+            let trouble = try await carryOut(said, on: picture)
+            room.onEvent?("was \(before), now \(picture.job.log)" + (trouble.map { " | told you: \($0)" } ?? "")); return trouble
+        } catch { room.onEvent?("nothing changed: \(before)"); return error.localizedDescription }          // the kind of trouble is in the log already
+    }
+    private func carryOut(_ said: [String], on picture: Picture) async throws -> String? {
         let wishes: [Wish], limit = "I can't do that. I can change light, contrast, warmth and color, straighten, turn, crop, and put a film on."
-        do { wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? Keychain.key(for: .gemini) : nil) } catch { return error.localizedDescription }
+        wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? Keychain.key(for: .gemini) : nil)
         let steps = wishes.compactMap { if case .step(let step) = $0 { step } else { nil } }, isOne = steps.contains(.stitch) || steps.contains(.pickEyes)
         if wishes.isEmpty { return "I didn't catch that." }
         if wishes.allSatisfy({ $0 == .cannot }) { return limit }
@@ -319,6 +326,7 @@ final class DarkroomModel {
     func abandon(_ picture: Picture) {
         let room = room, ahead = readying?.work
         onScreen = nil; readying = nil; ahead?.cancel()
+        if !picture.job.steps.isEmpty { room.onEvent?("closed without saving \(picture.job.log)") }
         guard picture.said == nil else { return }
         Task { await ahead?.value; await gate.enter(); room.discard(picture.job); if onScreen?.frames != picture.frames { PhotoLibrary.shared.forgetRaws(picture.frames) }; await gate.leave() }
     }
@@ -337,7 +345,7 @@ final class DarkroomModel {
                 if isInPhotos(picture) { picture.isDone = true; continue }          // nothing in Photos is doubled
                 if picture.decision == .delete { try await room.delete(picture.job); deleted.append(picture.job) }
                 else if picture.isPlain { _ = try await room.keepOriginals(picture.job, saver: saver); pictures += picture.frames.count }
-                else { _ = try await room.accept(try await finished(picture), saver: saver); pictures += 1 }
+                else { _ = try await room.accept(try await finished(picture), saver: saver); pictures += 1; room.onEvent?("saved \(picture.job.log)") }
                 if picture.decision == .delete { dismissed.insert(picture.id) } else { reading.notes.removeAll { $0.id == picture.id } }
                 picture.isDone = true
             }
@@ -464,6 +472,8 @@ final class DarkroomModel {
 
     /// How long each picture took on this phone, to find out what's slow. Names of stages, counts and seconds, nothing about your photos.
     nonisolated private static let times = TimeLog(file: .cachesDirectory.appending(path: "last-times.txt"))
+    /// What you asked for and what the app made of it, to find out why something came out wrong. Your words to the app and numbers, never a photo or its name.
+    nonisolated private static let events = TimeLog(file: .cachesDirectory.appending(path: "last-events.txt"))
     private static func makeDarkroom(card: URL?, sample: Bool) -> Darkroom {
         let support = URL.applicationSupportDirectory
         var transcriber: any Transcriber = AppleTranscriber()
@@ -486,6 +496,7 @@ final class DarkroomModel {
         #endif
         var room = Darkroom(transcriber: transcriber, backup: backup, phone: PhoneReader(), ledger: Ledger(file: log), work: work)
         room.onTimes = { times.add($0) }
+        room.onEvent = { events.add($0) }
         return room
     }
 }

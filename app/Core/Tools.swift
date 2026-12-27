@@ -48,9 +48,17 @@ public enum Crop: String, CaseIterable, Codable, Sendable {
 /// One thing you asked for.
 public enum Wish: Hashable, Sendable {
     case step(Step), keep(Placement), noFilm, wholePhoto, undo, startOver, cannot
+    public var inDetail: String { switch self { case .step(let step): step.inDetail; case .keep(let place): place.rawValue; default: "\(self)" } }
 }
 
 extension Job {
+    /// For the log: a tag that tells one picture from another without naming it, and what's done to it.
+    public var log: String { "[\(String(Darkroom.seed(id), radix: 36).suffix(3))] " + (steps.isEmpty ? "as shot" : steps.map(\.inDetail).joined(separator: ", ")) + (placement == .automatic ? "" : ", \(placement.rawValue)") }
+    /// A warning about a join can name a photo ("09002 is blurry"), and a photo from Photos is named after when it was taken. In the log it's just "photo 2".
+    func unnamed(_ text: String) -> String {
+        frames.enumerated().flatMap { i, frame in [frame.id, frame.name, ShotCheck.short(frame.name)].map { ($0, "photo \(i + 1)") } }
+            .sorted { $0.0.count > $1.0.count }.reduce(text) { $1.0.isEmpty ? $0 : $0.replacingOccurrences(of: $1.0, with: $1.1) }
+    }
     /// The crop, if there is one.
     public var shape: Crop? { steps.lazy.compactMap { switch $0 { case .xpan: .xpan; case .crop(let shape): shape; default: nil } }.last }
     public var tweaks: [Tweak] { steps.compactMap { if case .tune(let tweak) = $0 { tweak } else { nil } } }

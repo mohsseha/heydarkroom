@@ -49,15 +49,17 @@ final class StageTimes: Sendable {
     }
 }
 
-/// The last few hundred of those lines, in a file that can be read off the phone.
+/// The last few hundred lines of what happened, and when, in a file that stays on the phone. The app never sends it; only the Mac you paired it with can read it.
 public final class TimeLog: Sendable {
     private let lines = Mutex<[String]?>(nil), file: URL
     static let most = 300
+    private let clock = Date.VerbatimFormatStyle(format: "\(month: .twoDigits)-\(day: .twoDigits) \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)", timeZone: .current, calendar: .init(identifier: .gregorian))
     public init(file: URL) { self.file = file }
     public func add(_ line: String) {
+        let now = Date.now.formatted(clock) + " "
         lines.withLock {
-            var all = $0 ?? ((try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []) + ["--- opened"]
-            all = (all + [line]).suffix(Self.most); $0 = all
+            var all = $0 ?? ((try? String(contentsOf: file, encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []) + [now + "--- opened"]
+            all = (all + [now + line.replacing("\n", with: " ")]).suffix(Self.most); $0 = all
             try? all.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
         }
     }

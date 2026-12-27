@@ -270,7 +270,7 @@ private struct PicturePage: View {
                     Tile(title: "Type") { ear.drop(); type() }
                 } else {
                 if picture.said == nil { say }
-                if picture.canUndo { Tile(title: "Undo") { complaint = nil; picture.undo() } }
+                if picture.canUndo { Tile(title: "Undo") { complaint = nil; picture.undo(); model.room.onEvent?("you tapped Undo, now \(picture.job.log)") } }
                 if !picture.job.steps.isEmpty, picture.problem == nil { Tile(title: "Original", spoken: comparing ? "Show edit" : "Show original", isOn: comparing) { comparing.toggle() } }
                 }
             }

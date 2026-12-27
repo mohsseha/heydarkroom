@@ -123,7 +123,8 @@ extension AppleTranscriber {
 
 /// Apple's model, on the phone. Free, and works offline.
 struct PhoneEditReader {
-    func read(_ said: [String]) async throws -> [Wish] {
+    /// `answer` gets what the model said, before anything is made of it.
+    func read(_ said: [String], answer: (String) -> Void = { _ in }) async throws -> [Wish] {
         guard PhoneReader.isReady else { throw ReaderTrouble.noAnswer("Apple's model") }
         // A new session each time, so one request can't color the next. Greedy: the least random setting.
         func ask<T: Generable>(_ instructions: String, _ question: String, _ type: T.Type) async throws -> T {
@@ -131,6 +132,7 @@ struct PhoneEditReader {
         }
         let lines = try await ask(EditQuestion.instructions, EditQuestion.words(said), EditQuestion.Lines.self).tools; var degrees = 0
         if lines.contains(where: { EditQuestion.isTurn($0.tool) }) { degrees = try await ask("How far do they want the photo turned? \(EditQuestion.degreesMeaning), such as for \"a bit\".", said[0], EditQuestion.Turning.self).degrees }
+        answer(lines.map { "\($0.tool.rawValue) \($0.part.rawValue) \($0.amount.rawValue)" }.joined(separator: ", ") + (degrees == 0 ? "" : ", \(degrees) degrees"))
         let wishes = EditQuestion.wishes(lines, degrees: degrees)
         return Self.withFilm(said.lazy.compactMap { NoteParser().parse($0).steps.first(where: Self.isFilm) }.first, wishes)
     }
@@ -152,7 +154,12 @@ extension GeminiReader {
             "amount": choice(Q.Amount.allCases.map(\.rawValue), "How much: normal unless they say"), "degrees": ["type": "integer", "description": "Only for turnRight and turnLeft. \(Q.degreesMeaning)"]] as [String: Any]]
         return try request(system: Q.instructions, input: [["type": "text", "text": Q.words(said)]], schema: ["type": "object", "required": ["tools"], "properties": ["tools": ["type": "array", "items": line]]], within: 12)
     }
-    func edits(_ said: [String]) async throws -> [Wish] { try Self.wishes(from: try await answer(to: editRequest(said))) }
+    func edits(_ said: [String], answer saidIt: (String) -> Void = { _ in }) async throws -> [Wish] { let json = try await answer(to: editRequest(said)); saidIt(Self.short(json)); return try Self.wishes(from: json) }
+    /// "straighten eyes normal", or the start of whatever it said instead.
+    static func short(_ json: String) -> String {
+        guard let all = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], let tools = all["tools"] as? [[String: Any]] else { return "not usable: \(json.prefix(200))" }
+        return tools.map { t in ["tool", "part", "amount"].compactMap { t[$0] as? String }.joined(separator: " ") + ((t["degrees"] as? Int).flatMap { $0 == 0 ? nil : " \($0) degrees" } ?? "") }.joined(separator: ", ")
+    }
     static func wishes(from json: String) throws -> [Wish] {
         struct Answer: Decodable { struct Turn: Decodable { var degrees: Int? }; var tools: [EditQuestion.Line], turns: [Turn]; enum Key: CodingKey { case tools }
             init(from decoder: any Decoder) throws { let c = try decoder.container(keyedBy: Key.self); tools = try c.decode([EditQuestion.Line].self, forKey: .tools); turns = try c.decode([Turn].self, forKey: .tools) } }
@@ -168,13 +175,21 @@ extension Darkroom {
     public func wishes(_ versions: [String], gemini key: String? = nil) async throws -> [Wish] {
         var said: [String] = []; for one in versions.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !one.isEmpty && !said.contains(one) { said.append(one) }
         guard let longest = said.map({ NoteParser.tokens($0).count }).max() else { return [] }
+        onEvent?("you said " + said.map { "“\($0)”" }.joined(separator: " or "))
         // An engine that missed half of it may be left with words that are plain, but not all you said.
-        if let known = said.lazy.filter({ NoteParser.tokens($0).count > longest - 2 }).compactMap(parser.wishes).first { return known }
-        if let key, !key.isEmpty {
-            do { return try await GeminiReader(model: "gemini-3.5-flash-lite", key: key).edits(said) } catch let stop as CancellationError { throw stop } catch {
-                guard let mine = try? await PhoneEditReader().read(said) else { throw error }; return mine
-            }
+        if let known = said.lazy.filter({ NoteParser.tokens($0).count > longest - 2 }).compactMap(parser.wishes).first { onEvent?("plain words, no model needed"); return known }
+        // The log says which model it was, also when one had to step in for the other.
+        func by(_ who: String, _ work: ((String) -> Void) async throws -> [Wish]) async throws -> [Wish] {
+            let began = Date.now; func took() -> String { String(format: "%.1f s", Date.now.timeIntervalSince(began)) }
+            do { return try await work { onEvent?("\(who) said, in \(took()): \($0)") } } catch { onEvent?("\(who) failed after \(took()): \(Self.kind(of: error))"); throw error }
         }
-        return try await PhoneEditReader().read(said)
+        func apple() async throws -> [Wish] { try await by("Apple") { try await PhoneEditReader().read(said, answer: $0) } }
+        if let key, !key.isEmpty {
+            let gemini = GeminiReader(model: "gemini-3.5-flash-lite", key: key)
+            do { return try await by(gemini.model) { try await gemini.edits(said, answer: $0) } } catch let stop as CancellationError { throw stop } catch { guard let mine = try? await apple() else { throw error }; return mine }
+        }
+        return try await apple()
     }
+    /// "offline", "refused": the kind of trouble, without a word of what was sent or answered.
+    static func kind(of error: any Error) -> String { String("\(error)".prefix { $0.isLetter }) }
 }

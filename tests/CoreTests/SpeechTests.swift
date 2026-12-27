@@ -140,11 +140,11 @@ import Testing
         struct Chat: Transcriber { func transcribe(_ clip: URL) async throws -> [String] { [clip.lastPathComponent.hasPrefix("C0004") ? "did grandma call" : ""] } }
         struct Talk: NoteReader { let listens = false; func read(_ heard: Heard) async throws -> Reading { Reading(said: heard.versions[0], note: ParsedNote(), isSure: false, isRequest: false) } }
         let dir = FileManager.default.temporaryDirectory.appending(path: "heydarkroom-talk-\(UUID().uuidString)"), cloud = Stub("Last one, vivid", listens: true)
-        let room = Darkroom(transcriber: Chat(), backup: cloud, phone: Talk(), ledger: Ledger(file: dir.appending(path: "l.json")), work: dir), reading = try await room.readNotes(from: SharedCard.url)
+        let events = Said(); var room = Darkroom(transcriber: Chat(), backup: cloud, phone: Talk(), ledger: Ledger(file: dir.appending(path: "l.json")), work: dir); room.onEvent = { events.add($0) }; let reading = try await room.readNotes(from: SharedCard.url)
         #expect(reading.others.map(\.id) == ["C0004"])
         // Nor when you tap Listen, or set up a backup while it's still a question.
         let again = await room.readAgain(NoteResult(clip: try #require(reading.others.first), transcript: "", outcome: .question("")), in: reading).note
-        #expect(again.transcript == "did grandma call"); #expect(!reading.report.joined().contains("grandma"))
+        #expect(again.transcript == "did grandma call"); #expect(!reading.report.joined().contains("grandma")); #expect(events.all.isEmpty, "the log is for what you ask on screen: \(events.all)")
         let asked = await cloud.asked; #expect(!asked.isEmpty)
         #expect(asked.allSatisfy { !($0.clip?.lastPathComponent.hasPrefix("C0004") ?? false) && !NoteQuestion.words($0).contains("grandma") }, "nor its words, next to a real note")
     }

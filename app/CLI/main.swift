@@ -49,10 +49,11 @@ do {
     }
     if args[0] == "wishes" {          // requests, one a line, with what each should take: tests/edits.tsv. --every 4 --from 0 does a quarter of them
         let key = args.contains("--gemini") ? ProcessInfo.processInfo.environment["GEMINI_API_KEY"] : nil, every = Int(value("--every") ?? "1")!, from = Int(value("--from") ?? "0")!; var good = 0, count = 0
-        let room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: URL(filePath: NSTemporaryDirectory()).appending(path: "wishes.json")), work: URL(filePath: NSTemporaryDirectory()))
+        var room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: URL(filePath: NSTemporaryDirectory()).appending(path: "wishes.json")), work: URL(filePath: NSTemporaryDirectory()))
+        if args.contains("--log") { room.onEvent = { print("  " + $0) } }
         for (i, line) in try String(contentsOf: card, encoding: .utf8).split(separator: "\n").filter({ !$0.hasPrefix("#") }).enumerated() where i % every == from {
             let part = line.split(separator: "\t").map(String.init), heard = value("--clips") == nil ? [part[0]] : (try? await AppleTranscriber.forEdits.transcribe(URL(filePath: value("--clips")!).appending(path: "\(i).m4a"))) ?? [], began = Date.now, got = (try? await room.wishes(heard, gemini: key)) ?? []
-            let words = got.map { switch $0 { case .step(.tune(let t)): "\(t.title) \(t.amount)"; case .step(.turn(let d)): "Turned \(Int(d))"; case .step(.closer(let part, let amount)): "\(Step.closer(part, amount).title) \(amount)"; case .step(let step): step.title; case .keep(let place): place.rawValue; default: "\($0)" } }
+            let words = got.map(\.inDetail)
             // Each part finds its own tool, and nothing may be left over.
             var left = words, isRight = part.count < 2; let wanted = part.count < 2 ? [] : part[1].split(separator: ";").map(String.init), extra = wanted.filter { $0 == "?" }.count
             let missing = wanted.filter { $0 != "?" }.filter { want in guard let at = left.firstIndex(where: { try! $0.contains(Regex(want)) }) else { return true }; left.remove(at: at); return false }
