@@ -112,7 +112,7 @@ import Testing
         }
         print("EYES: \(count) photos, off by \(sum / Double(count)) degrees on average, \(worst) at worst"); #expect(worst < 1.5 && sum / Double(count) < 0.5)
     }
-    /// A close-up with the forehead and chin cut off, lying on its side, with a strip and a film on it already.
+    /// A close-up with the forehead and chin cut off, also lying on its side, already turned by hand and made into a strip.
     @Test(.enabled(if: !faces.isEmpty)) func levelsACloseUp() async throws {
         let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }; try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         for (i, file) in Self.faces.enumerated().filter({ $0.offset % 17 == 3 }) {

@@ -9,7 +9,7 @@ It works without a camera too. Open any photo, tap **Say it**, and talk: "straig
 Built for one person, one camera (Sony A7 IV) and one phone (iPhone 18 Pro Max). It may work on others. There is no service behind it and no support. [SPEC.md](SPEC.md) says how it all works, and how well.
 
 ## Your photos stay on your phone
-Apple's own speech and language models do the listening, on the phone, for free. No photo is ever sent anywhere.
+Apple's own speech and language models do the listening, on the phone, for free. The app never sends a photo to anyone. What you save goes to Apple Photos, and from there to your iCloud if you use it.
 
 ## Bring your own key, if you want one
 Gemini understands looser sentences than Apple's model does. Claude or Gemini can also help with camera notes that aren't clear. Both are off until you choose them in Settings and add your own key. Paste it, or fill it in from Apple's Passwords app. It's kept in the phone's Keychain. What each company gets is written next to the choice. On a free Gemini key, Google may read what it gets. No key comes with the app.
@@ -26,9 +26,9 @@ TEAM is your 10-letter team ID. APP ID is a name of your own, such as `com.examp
 The tests run with `swift test`, and need `ffmpeg` (`brew install ffmpeg`). Some need sample photos that aren't in here, and are skipped.
 
 ## Film looks
-The film looks start from Fujifilm's own color tables, which can't be shared here. Download them from Fujifilm, put the folder on your phone, and pick it once under ••• > Film looks. The Kodak and Ilford looks are our own impressions.
+The film looks start from Fujifilm's own color tables, which can't be shared here. Download them from Fujifilm (its own terms apply), put the folder on your phone, and pick it once under ••• > Film looks. The Kodak and Ilford looks are our own impressions.
 
 Fujifilm, Kodak, Ilford, Hasselblad, Sony and their film and camera names belong to their owners. This project has nothing to do with any of them.
 
 ## Thanks
-[OpenCV](https://opencv.org) (Apache 2.0) works out how photos line up, through [opencv-spm](https://github.com/yeatse/opencv-spm). The film grain uses pcg4d, by Mark Jarzynski and Marc Olano.
+[OpenCV](https://opencv.org) (Apache 2.0) works out how photos line up, through [opencv-spm](https://github.com/yeatse/opencv-spm). The film grain uses pcg4d, by Mark Jarzynski and Marc Olano (MIT). Their license texts are in [THIRD-PARTY.md](THIRD-PARTY.md).
