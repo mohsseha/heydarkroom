@@ -24,17 +24,19 @@ public struct StripChoice: Sendable, Hashable {
     public var missing: String?
 }
 
-/// Decides which part a crop keeps, using Apple's Vision on the phone. No language model sees the picture.
+/// Decides which part a crop keeps, using Apple's Vision on the phone. No language model sees the picture, unless you showed it to one and it pointed at something.
 public struct StripFinder: Sendable {
     public var shape = Crop.xpan
     /// Where the face or the eyes are, in shares from the bottom left, when that was found before.
     var known: CGPoint?
+    /// What that is, when it isn't a face.
+    var thing: String?
     public init() {}
 
     public func choose(for image: CIImage, placement: Placement, context: CIContext) async -> StripChoice {
         let size = image.extent.size
         let sideways = shape.rect(in: size, position: 0).height == size.height   // strip slides left-right
-        if let known, [.automatic, .face, .eyes].contains(placement) { return StripChoice(position: position(centredOn: sideways ? known.x : 1 - known.y, size: size), reason: placement == .eyes ? "Kept the eyes" : "Kept the face") }
+        if let known, [.automatic, .face, .eyes].contains(placement) { return StripChoice(position: position(centredOn: sideways ? known.x : 1 - known.y, size: size), reason: thing.map { "Kept the \($0)" } ?? (placement == .eyes ? "Kept the eyes" : "Kept the face")) }
         let small = image.transformed(by: .init(scaleX: 1600 / max(size.width, size.height), y: 1600 / max(size.width, size.height)))
         guard let cg = context.createCGImage(small, from: small.extent.integral) else { return StripChoice(position: 0.5, reason: "Centred") }
 

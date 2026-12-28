@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// One press of the shutter. RAW, HEIF and JPEG files with the same name are ONE frame.
@@ -102,10 +103,17 @@ extension Film {
     public var mood: Mood { Mood.allCases.first { $0.films.contains(self) }! }
 }
 
+/// A thing in the photo that a model pointed at: its box, in shares of the photo as it was taken, from the bottom left. And what to call it.
+public struct Spot: Hashable, Codable, Sendable {
+    public var x: Double, y: Double, width: Double, height: Double, name: String
+    init(_ box: CGRect, _ name: String) { x = box.minX; y = box.minY; width = box.width; height = box.height; self.name = name }
+    var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
 public enum Step: Hashable, Codable, Sendable {
     case pickEyes, stitch, xpan, look(Film)
     /// Straighten goes by the horizon, levelEyes by the eyes: both measure how far to turn. Turn is by hand, in degrees, clockwise.
-    case straighten, levelEyes, turn(Double), mirror, closer(Tweak.Part, Int), crop(Crop), tune(Tweak)
+    case straighten, levelEyes, turn(Double), mirror, closer(Tweak.Part, Int), closeOn(Spot, Int), crop(Crop), tune(Tweak)
 
     public var title: String {
         switch self {
@@ -118,21 +126,22 @@ public enum Step: Hashable, Codable, Sendable {
         case .turn: "Turned"
         case .mirror: "Mirrored"
         case .closer(let part, _): part == .everything ? "Closer" : "Closer on the \(part.rawValue)"
+        case .closeOn(let spot, _): "Closer on the \(spot.name)"
         case .crop(let shape): shape.title
         case .tune(let tweak): tweak.title
         }
     }
     /// The title with its number, for the log and the command line: "Turned -4".
-    public var inDetail: String { switch self { case .tune(let tweak): "\(title) \(tweak.amount)"; case .turn(let degrees): "Turned \(Int(degrees))"; case .closer(_, let amount): "\(title) \(amount)"; default: title } }
+    public var inDetail: String { switch self { case .tune(let tweak): "\(title) \(tweak.amount)"; case .turn(let degrees): "Turned \(Int(degrees))"; case .closer(_, let amount), .closeOn(_, let amount): "\(title) \(amount)"; default: title } }
     /// As it's written in the name of a finished picture, where a hyphen stands between two steps: "TriX".
-    var fileName: String { switch self { case .tune: "Tuned"; case .closer: "Closer"; case .crop(let shape): shape == .square ? "Square" : "Crop"; default: title.filter { $0.isLetter || $0.isNumber } } }
+    var fileName: String { switch self { case .tune: "Tuned"; case .closer, .closeOn: "Closer"; case .crop(let shape): shape == .square ? "Square" : "Crop"; default: title.filter { $0.isLetter || $0.isNumber } } }
     /// Moves things in the photo before it's cropped to a shape.
-    var isMove: Bool { switch self { case .straighten, .levelEyes, .turn, .mirror, .closer: true; default: false } }
+    var isMove: Bool { switch self { case .straighten, .levelEyes, .turn, .mirror, .closer, .closeOn: true; default: false } }
     /// Changes the photo in a way its file name doesn't tell.
     public var hasDetails: Bool { switch self { case .tune: true; default: isMove } }
     /// The work always happens in this order, whatever order it was said in.
     var order: Int {
-        switch self { case .pickEyes: 0; case .stitch: 1; case .straighten, .levelEyes: 2; case .turn: 3; case .mirror: 4; case .closer: 5; case .xpan, .crop: 6; case .tune: 7; case .look: 8 }
+        switch self { case .pickEyes: 0; case .stitch: 1; case .straighten, .levelEyes: 2; case .turn: 3; case .mirror: 4; case .closer, .closeOn: 5; case .xpan, .crop: 6; case .tune: 7; case .look: 8 }
     }
 }
 
@@ -146,6 +155,8 @@ public struct Job: Identifiable, Hashable, Sendable, Codable {
     public var frames: [Frame]
     public var steps: [Step]
     public var placement: Placement
+    /// What a crop is to be centered on, when a model that saw the photo pointed at it.
+    public var held: Spot?
     /// What to work from, when you chose it yourself.
     public enum Start: String, Codable, Sendable { case picture, raw }
     public var start: Start?
@@ -155,7 +166,7 @@ public struct Job: Identifiable, Hashable, Sendable, Codable {
     /// "Last two, XPan" means each of them. Only stitching and picking the best use several photos for one picture.
     public var split: [Job] {
         guard frames.count > 1, !steps.contains(.stitch), !steps.contains(.pickEyes) else { return [self] }
-        return frames.map { frame in var one = Job(id: "\(id)#\(frame.id)", transcript: transcript, frames: [frame], steps: steps, placement: placement); one.start = start; return one }
+        return frames.map { frame in var one = Job(id: "\(id)#\(frame.id)", transcript: transcript, frames: [frame], steps: steps, placement: placement); one.start = start; one.held = held; return one }
     }
     /// Whether film looks on these photos start from their raws: because you said so, or because that's where they're at their best.
     public func filmsStartFromRaw(_ frames: [Frame]) -> Bool {

@@ -119,7 +119,7 @@ import XCTest
         app.buttons["Wide (XPan)"].tap(); app.buttons["Cancel"].tap(); open("Monet, Poppy"); XCTAssertEqual(summary, "As shot"); save(); expectNews("Saved 1 picture")          // closed while it was still working
     }
     func testSayIt() {
-        open("Cole"); app.buttons["say"].tap(); let field = app.textFields.firstMatch; see(field); field.typeText("XPan, keep the sky, Acros"); app.buttons["Do it"].tap()
+        open("Cole"); XCTAssertFalse(app.buttons["show"].exists, "Apple's model is on the phone, so there's nobody to show it to"); app.buttons["say"].tap(); let field = app.textFields.firstMatch; see(field); field.typeText("XPan, keep the sky, Acros"); app.buttons["Do it"].tap()
         let asked = Date.now; waitFor("done as asked", app.staticTexts["summary"], "label == 'XPan · Acros'", 10); print("SAID AND DONE \(Date.now.timeIntervalSince(asked)) s"); let strip = app.otherElements["Panorama strip"]; see(strip, 40); XCTAssertLessThan(Int((strip.value as? String ?? "").prefix { $0.isNumber }) ?? 99, 15, "the sky is at the top")
         app.buttons["say"].tap(); see(field); field.typeText("blur the background"); app.buttons["Do it"].tap(); see(app.descendants(matching: .any)["problem"], 40); keep("asked for something it can't do")
         XCTAssertEqual(summary, "XPan · Acros", "a request it can't do changes nothing")
@@ -162,6 +162,51 @@ import XCTest
         let first = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'photo-'")).firstMatch; see(first, 30); let start = first.identifier; reach(String(start.dropFirst(6))).tap(); see(app.buttons["facts"])
         for _ in 0..<12 { app.swipeLeft(velocity: .fast); usleep(400_000) }; sleep(1); let last = app.buttons["facts"].label; XCTAssertNotEqual("photo-" + last, start); app.buttons["Close"].tap()
         waitFor("where I left off", photo(last), "isHittable == true", 5); keep("the grid came along")
+    }
+}
+
+/// With Gemini picked there are two buttons: one sends your words, the other the picture too. The key is made up, so nothing gets further than Google's door.
+@MainActor final class ShowUITests: AppCase {
+    override var arguments: [String] { super.arguments + ["-listener", "gemini"] }
+    override func setUp() async throws { app.launchEnvironment["GEMINI_KEY"] = "made-up-key"; try await super.setUp() }
+    override func tearDown() async throws { app.launchEnvironment["GEMINI_KEY"] = ""; app.launch(); app.terminate() }
+    func testShowIt() {
+        let shown = app.descendants(matching: .any)["shown"], show = app.buttons["show"], field = app.textFields.firstMatch
+        open("Cole"); see(show); waitFor("ready to show", show, "isEnabled == true"); XCTAssertFalse(shown.exists); keep("two buttons")
+        app.buttons["say"].tap(); see(field); XCTAssertFalse(shown.exists, "only words"); XCTAssertFalse(text("Gemini sees this photo").exists); keep("say it"); app.buttons["Cancel"].firstMatch.tap()
+        show.tap(); see(field); see(text("Gemini sees this photo")); XCTAssert(shown.exists); keep("show it"); app.alerts.buttons["Cancel"].tap(); XCTAssert(shown.waitForNonExistence(timeout: 5), "not shown after all")
+        let photo = app.descendants(matching: .any)["picture"].firstMatch; photo.doubleTap(); waitFor("zoomed in", photo, "value != 'Fit'", 10)
+        show.tap(); see(field); XCTAssertEqual(photo.value as? String, "Fit", "you see all of what it sees"); app.buttons["Do it"].tap(); XCTAssert(shown.waitForNonExistence(timeout: 5), "said nothing, so nothing is shown"); keep("said nothing")
+        app.buttons["Wide (XPan)"].tap(); see(app.otherElements["Panorama strip"], 40); waitFor("ready again", show, "isEnabled == true"); see(app.buttons["Undo"]); keep("all four buttons"); XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); keep("all four, sideways"); XCUIDevice.shared.orientation = .portrait; sleep(1)
+        show.tap(); see(field); field.typeText("focus on the two people"); app.buttons["Do it"].tap(); see(app.descendants(matching: .any)["problem"], 45); XCTAssert(shown.waitForNonExistence(timeout: 5)); keep("said why not")
+        XCTAssertEqual(summary, "XPan", "nobody guessed instead")
+        app.buttons["Cancel"].tap(); see(app.buttons["Select"])
+    }
+}
+/// By voice: the frame is there from the first word until the answer, and not a moment longer.
+@MainActor final class ShowTalkingUITests: AppCase {
+    override var arguments: [String] { super.arguments + ["-listener", "gemini", "-hear", "focus on the two people"] }
+    override func setUp() async throws { app.launchEnvironment["GEMINI_KEY"] = "made-up-key"; try await super.setUp() }
+    override func tearDown() async throws { app.launchEnvironment["GEMINI_KEY"] = ""; app.launch(); app.terminate() }
+    func testShowAndTalk() {
+        let shown = app.descendants(matching: .any)["shown"], done = app.buttons["Done talking"]; open("Cole"); waitFor("ready to show", app.buttons["show"], "isEnabled == true")
+        app.buttons["say"].tap(); see(done); XCTAssertFalse(shown.exists, "only words"); app.buttons["Type"].tap(); see(app.textFields.firstMatch); app.alerts.buttons["Cancel"].tap()
+        app.buttons["show"].tap(); see(done); app.buttons["Type"].tap(); see(app.textFields.firstMatch); see(text("Gemini sees this photo")); XCTAssert(shown.exists, "typing instead still shows it"); app.alerts.buttons["Cancel"].tap(); XCTAssert(shown.waitForNonExistence(timeout: 5))
+        app.buttons["show"].tap(); see(done); XCTAssert(shown.exists); keep("showing and talking")
+        for button in ["Wide (XPan)", "Vivid", "B&W"] { app.buttons[button].coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).tap() }; sleep(1); XCTAssertEqual(summary, "As shot", "while it's shown it stays as it is"); XCTAssert(shown.exists)
+        app.buttons["Close"].tap(); open("Cole"); waitFor("ready again", app.buttons["show"], "isEnabled == true"); XCTAssertFalse(shown.exists, "you left, so that's over"); XCTAssertFalse(done.exists); app.buttons["show"].tap(); see(done)
+        XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); XCTAssert(shown.exists && done.exists, "turning the phone isn't leaving"); keep("turned while talking"); XCUIDevice.shared.orientation = .portrait; sleep(2); XCTAssert(shown.exists && done.exists); done.tap(); see(app.descendants(matching: .any)["problem"], 45); XCTAssert(shown.waitForNonExistence(timeout: 5)); XCTAssertEqual(summary, "As shot")
+    }
+}
+/// The same with a real key and real answers: TEST_RUNNER_REAL=1, after givekey.sh. The pictures are paintings.
+@MainActor final class RealShowUITests: AppCase {
+    override var arguments: [String] { super.arguments + ["-listener", "gemini"] }
+    override func setUp() async throws { try XCTSkipIf(ProcessInfo.processInfo.environment["REAL"] == nil, "Only with a real key."); try await super.setUp() }
+    func testItSees() {
+        let show = app.buttons["show"], field = app.textFields.firstMatch
+        func ask(_ words: String) { waitFor("ready to show", show, "isEnabled == true"); show.tap(); see(field); field.typeText(words); app.buttons["Do it"].tap(); usleep(700_000); keep("asking: \(words)"); XCTAssert(app.descendants(matching: .any)["shown"].waitForNonExistence(timeout: 40)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60) }
+        open("Cole"); ask("focus on the two people"); XCTAssert(summary.hasPrefix("Closer on the"), summary); keep("the two people"); app.buttons["Wide (XPan)"].tap(); see(app.otherElements["Panorama strip"], 40); keep("a strip of them"); ask("make it moody"); XCTAssert(summary.contains("Closer on the") && summary.contains("XPan"), summary); keep("moody")
+        app.buttons["Undo"].tap(); app.buttons["Undo"].tap(); app.buttons["Undo"].tap(); XCTAssertEqual(summary, "As shot")
     }
 }
 

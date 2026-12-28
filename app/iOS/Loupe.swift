@@ -19,6 +19,8 @@ struct Loupe<Cover: View>: View {
     @Binding var isClose: Bool
     /// Something on the picture moves with your finger, so any drag counts. Otherwise only one to the side does.
     let holdsStrip: Bool
+    /// Keeps the whole picture in view: it's being shown to somebody, and you should see all of what they see.
+    let isWhole: Bool
     /// Only while you're not up close. Then a drag moves the picture itself.
     let drag: (Drag) -> Void
     let tapped: () -> Void
@@ -45,7 +47,7 @@ struct Loupe<Cover: View>: View {
 
     var body: some View {
         let detail = details.last { $0.state == state }
-        Glass(image: detail?.image ?? image, long: detail?.long ?? long, sharp: detail?.sharp ?? sharp ?? long, scale: scale, isClose: $isClose, tapped: tapped, holdsStrip: holdsStrip, drag: drag, cover: cover)
+        Glass(image: detail?.image ?? image, long: detail?.long ?? long, sharp: detail?.sharp ?? sharp ?? long, scale: scale, isClose: $isClose, tapped: tapped, holdsStrip: holdsStrip, isWhole: isWhole, drag: drag, cover: cover)
             .background { if image == nil { Rectangle().fill(Color.bench).aspectRatio(1.5, contentMode: .fit) } }
             .overlay(alignment: .bottomTrailing) { if isClose { Label(scale: scale, isLoading: isLoading, isSoft: isSoft, isReal: detail != nil).padding(10) } }
             .task(id: url) { if let url, let new = await Thumbnail.image(url, 2600), !Task.isCancelled { image = new } }
@@ -91,14 +93,14 @@ struct Loupe<Cover: View>: View {
 private struct Glass<Cover: View>: UIViewRepresentable {
     let image: CGImage?, long: Double?, sharp: Double?, scale: Scale
     @Binding var isClose: Bool
-    let tapped: () -> Void, holdsStrip: Bool, drag: (Drag) -> Void
+    let tapped: () -> Void, holdsStrip: Bool, isWhole: Bool, drag: (Drag) -> Void
     let cover: Cover
     private var covering: some UIContentConfiguration { UIHostingConfiguration { cover.frame(maxWidth: .infinity, maxHeight: .infinity) }.margins(.all, 0) }
     func makeUIView(context: Context) -> GlassView { GlassView(cover: covering.makeContentView()) }
     func updateUIView(_ view: GlassView, context: Context) {
         view.changed = { isClose = $0 }; view.scaled = { if scale.percent != $0 { scale.percent = $0 } }; view.tapped = tapped
         view.holdsStrip = holdsStrip; view.dragged = { by, size, isOver in drag(isOver ? .ended(by: by) : .moved(by: by, on: size)) }
-        view.show(image, long, sharp)
+        view.show(image, long, sharp); view.isWhole = isWhole
         view.cover.configuration = covering
     }
 }
@@ -106,6 +108,7 @@ private struct Glass<Cover: View>: UIViewRepresentable {
 /// iOS's own zooming, as in Photos.
 private final class GlassView: UIScrollView, UIScrollViewDelegate {
     var changed: (Bool) -> Void = { _ in }, scaled: (Int?) -> Void = { _ in }, tapped: () -> Void = {}, dragged: (CGPoint, CGSize, Bool) -> Void = { _, _, _ in }, holdsStrip = false
+    var isWhole = false { didSet { if isWhole != oldValue { pinchGestureRecognizer?.isEnabled = !isWhole; if isWhole, isClose { setZoomScale(1, animated: true) } } } }
     private lazy var mover = UIPanGestureRecognizer(target: self, action: #selector(moved))
     let cover: UIView & UIContentView
     private let page = UIView(), picture = UIImageView()
@@ -190,6 +193,7 @@ private final class GlassView: UIScrollView, UIScrollViewDelegate {
     }
     @objc private func tappedOnce() { tapped() }
     @objc private func tappedTwice(_ tap: UITapGestureRecognizer) {
+        guard !isWhole else { return }
         guard zoomScale < closest * 0.9 else { setZoomScale(1, animated: true); return }
         let at = tap.location(in: page), size = CGSize(width: bounds.width / closest, height: bounds.height / closest)
         zoom(to: CGRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height), animated: true)

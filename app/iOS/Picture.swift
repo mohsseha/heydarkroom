@@ -42,13 +42,13 @@ final class Picture: Identifiable {
     private func change(to next: Job) {
         guard next != job else { return }
         past = past.suffix(30) + [(job, position)]
-        if next.shape != job.shape || next.placement != job.placement { position = nil }          // where one crop sat says nothing about another
-        if next.placement != job.placement { result = nil }
+        if next.shape != job.shape || next.placement != job.placement || next.held != job.held { position = nil }          // where one crop sat says nothing about another
+        if next.placement != job.placement || next.held != job.held { result = nil }
         job = next; problem = nil
     }
     /// What you said, on top of what's there already.
     func take(_ wishes: [Wish]) { if wishes.contains(.undo) { undo() } else { var next = job; next.take(wishes); change(to: next) } }
-    func undo() { guard let last = past.popLast() else { return }; if last.job.placement != job.placement { result = nil }; (job, position) = last; problem = nil }
+    func undo() { guard let last = past.popLast() else { return }; if last.job.placement != job.placement || last.job.held != job.held { result = nil }; (job, position) = last; problem = nil }
     var film: Film? {
         get { job.film }
         set { set(job.steps.filter { if case .look = $0 { false } else { true } } + (newValue.map { [.look($0)] } ?? [])) }
@@ -143,6 +143,16 @@ extension DarkroomModel {
         guard !Task.isCancelled, let made = try? await room.develop(job, using: picture.isStitch ? nil : frame) else { return nil }
         picture.closeUps = picture.closeUps.suffix(3) + [made]
         return made.after
+    }
+    /// The picture on screen, to show to Gemini: exactly what you see, small, and nothing else about it.
+    func glance(at picture: Picture) async throws -> Glance {
+        if picture.isSeparate { throw Trouble("Join them first, or open one of them.") }
+        if picture.isPlain {
+            guard let frame = picture.result?.frames.first ?? picture.frames.last, let photo = await room.original(of: frame) else { throw Trouble("That photo isn't here yet. Try again in a moment.") }
+            return try await room.glance(at: photo)
+        }
+        guard picture.isReady, let made = picture.result else { throw Trouble("That picture isn't ready yet. Try again in a moment.") }
+        return try await room.glance(at: made.after, made, position: picture.position)
     }
     struct Trouble: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
 }

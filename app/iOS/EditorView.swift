@@ -111,6 +111,12 @@ private struct PicturePage: View {
     /// Working out what you said: the words, once they're known.
     @State private var thinking: String?
     @State private var words = ""
+    /// You tapped "Show it": the picture goes to Gemini with this request. Never remembered for the next one.
+    @State private var showing = false
+    /// What you asked for last. If you were showing the photo and leave it, this stops, and nothing is sent after that.
+    @State private var asking: Task<Void, Never>?
+    /// Gemini is the one you picked, and it has a key.
+    @State private var canShow = false
     @State private var complaint: String?
     @State private var looks: [Film: CGImage] = [:]
     @State private var importing = false
@@ -166,13 +172,14 @@ private struct PicturePage: View {
             _ = await model.room.filmSamples(of: frame, opened: samples.areFromRaw ? picture.job : nil) { film, image in await MainActor.run { if !Task.isCancelled { looks[film] = image } } }
         }
         .onChange(of: picture.job) { comparing = false }
-        .onDisappear { ear.drop() }
+        .onAppear { canShow = Listener.chosen == .gemini && Keychain.key(for: .gemini) != nil }
+        .onDisappear { ear.drop(); if showing { asking?.cancel(); showing = false } }
         .sheet(isPresented: $importing) { FilmsView() }
         .alert("What should I do?", isPresented: $typing) {
             TextField("Darker sky, square, Acros", text: $words)
-            Button("Cancel", role: .cancel) {}
-            Button("Do it") { let words = words; Task { await take([words]) } }
-        } message: { Text("Tap the microphone and speak, or type.") }
+            Button("Cancel", role: .cancel) { showing = false }
+            Button("Do it") { let words = words; asking = Task { await take([words]) } }
+        } message: { Text(showing ? "Gemini sees this photo." : "Tap the microphone and speak, or type.") }
     }
 
     // MARK: The picture
@@ -192,9 +199,10 @@ private struct PicturePage: View {
                 PhotoSet(frames: picture.frames)
             } else {
                 Loupe(url: shown, state: Seen(job: picture.job, chosen: picture.chosen, isOriginal: comparing), isReady: (comparing || picture.isReady) && !(model.saving != nil && picture.shape != nil),
-                      photo: picture.isStitch ? nil : picture.result?.frames.first ?? picture.frames.last, isClose: $isClose, holdsStrip: picture.strip != nil && !comparing,
+                      photo: picture.isStitch ? nil : picture.result?.frames.first ?? picture.frames.last, isClose: $isClose, holdsStrip: picture.strip != nil && !comparing, isWhole: showing,
                       drag: dragged, tapped: { isBare.toggle() }, report: { model.room.onTimes?($0) }, file: { await model.room.original(of: $0) }) { await model.fullSize(picture, original: comparing) } cover: {
-                    if let strip = picture.strip, let shape = picture.shape, !comparing { Strip(shape: shape, position: strip, isNew: picture.position == nil) { picture.position = $0 } }
+                    if let strip = picture.strip, let shape = picture.shape, !comparing { Strip(shape: shape, position: strip, isNew: picture.position == nil) { if !showing { picture.position = $0 } } }
+                    else if showing { RoundedRectangle(cornerRadius: 2).strokeBorder(Color.safelight, lineWidth: 2).accessibilityHidden(true) }          // a crop has a line around it already
                 }
             }
             if thinking != nil || (picture.isWorking && picture.problem == nil && !picture.isReady) {
@@ -203,12 +211,20 @@ private struct PicturePage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
+        .overlay(alignment: .top) {
+            if showing {
+                HStack(spacing: 7) { Image(systemName: "eye").foregroundStyle(Color.safelight); Text("Gemini sees this") }.font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.75), in: .rect(cornerRadius: .corner))
+                    .accessibilityElement(children: .combine)
+                    .padding(.top, 10).transition(.opacity).accessibilityIdentifier("shown")
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: showing)
         .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { if picture.problem != nil { swiped(CGPoint(x: $0.translation.width, y: $0.translation.height)) } })
     }
     private func dragged(_ drag: Drag) {
         switch drag {
         case .moved(let by, let size):
-            guard model.saving == nil, let strip = picture.strip, let shape = picture.shape, !comparing else { return }
+            guard model.saving == nil, !showing, let strip = picture.strip, let shape = picture.shape, !comparing else { return }
             let start = stripStart ?? strip; stripStart = start
             picture.position = Strip.moved(shape, from: start, by: by, in: size)
         case .ended(let by): if let start = stripStart { if by == .zero { picture.position = start }; stripStart = nil } else { swiped(by) }
@@ -257,21 +273,22 @@ private struct PicturePage: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 10) { caption; if picture.canChoose { Spacer(minLength: 0); start } }
+                HStack(spacing: 10) { caption; if picture.canChoose { Spacer(minLength: 0); start.allowsHitTesting(!showing) } }
                 if picture.isReady, !picture.isPlain, !comparing { ForEach((picture.result?.warnings ?? []).filter { $0 != picture.result?.inexact }, id: \.self) { trouble($0) } }
                 if let complaint { trouble(complaint).accessibilityIdentifier("problem") }
             }
-            if let result = picture.result, result.choices.count > 1, picture.isBestOf { rivals(result) }
-            HStack(spacing: 8) { shapes }
-            if !picture.isSeparate { filmRow }
+            if let result = picture.result, result.choices.count > 1, picture.isBestOf { rivals(result).allowsHitTesting(!showing) }          // while Gemini sees it, it stays as it is
+            HStack(spacing: 8) { shapes }.allowsHitTesting(!showing)
+            if !picture.isSeparate { filmRow.allowsHitTesting(!showing) }
             HStack(spacing: 8) {
                 if ear.isListening {
                     Tile(title: "Listening", icon: "waveform", spoken: "Done talking", isOn: true) { ear.stop() }.symbolEffect(.variableColor.iterative)
                     Tile(title: "Type") { ear.drop(); type() }
                 } else {
                 if picture.said == nil { say }
-                if picture.canUndo { Tile(title: "Undo") { complaint = nil; picture.undo(); model.room.onEvent?("you tapped Undo, now \(picture.job.log)") } }
-                if !picture.job.steps.isEmpty, picture.problem == nil { Tile(title: "Original", spoken: comparing ? "Show edit" : "Show original", isOn: comparing) { comparing.toggle() } }
+                if canShow, !picture.isSeparate { Tile(title: "Show it", icon: isTight ? nil : "eye", spoken: "Show it to Gemini, and say what to do") { listen(showing: true) }.disabled(!picture.isReady || picture.problem != nil).accessibilityIdentifier("show") }
+                if picture.canUndo { Tile(title: "Undo") { complaint = nil; picture.undo(); model.room.onEvent?("you tapped Undo, now \(picture.job.log)") }.allowsHitTesting(!showing) }
+                if !picture.job.steps.isEmpty, picture.problem == nil { Tile(title: "Original", spoken: comparing ? "Show edit" : "Show original", isOn: comparing) { comparing.toggle() }.allowsHitTesting(!showing) }
                 }
             }
         }
@@ -280,40 +297,44 @@ private struct PicturePage: View {
     }
     private func trouble(_ words: String) -> some View { Text(words).font(.footnote).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
 
+    /// Four buttons in the narrow column beside a photo: the words need the room more than the icons do.
+    private var isTight: Bool { height == .compact && canShow && picture.canUndo }
     /// What you said, or a place to say it. Tap to put it another way.
     @ViewBuilder private var say: some View {
         if let said = picture.said {
-            Button(action: listen) {
+            Button { listen() } label: {
                 HStack(spacing: 10) { Text("“\(said)”").multilineTextAlignment(.leading).lineLimit(3); Spacer(minLength: 0); Text("Change").foregroundStyle(Color.safelight) }
                     .font(.subheadline.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
             }
             .buttonStyle(.plain).accessibilityIdentifier("say")
-        } else { Tile(title: "Say it", icon: "mic", action: listen).accessibilityIdentifier("say") }
+        } else { Tile(title: "Say it", icon: isTight ? nil : "mic") { listen() }.accessibilityIdentifier("say") }
     }
 
     private func type() { words = ""; complaint = nil; typing = true }
-    private func listen() {
+    private func listen(showing show: Bool = false) {
+        guard !ear.isListening, thinking == nil else { return }
+        showing = show; if show { comparing = false }          // what you see is what it sees
         #if DEBUG
-        if let words = UserDefaults.standard.string(forKey: "hear") { complaint = nil; Task { if await ear.pretend() { await take([words]) } }; return }
+        if let words = UserDefaults.standard.string(forKey: "hear") { complaint = nil; asking = Task { if await ear.pretend() { await take([words]) } else if !typing { showing = false } }; return }
         #endif
         guard Ear.canListen else { return type() }
-        guard !ear.isListening, thinking == nil else { return }
         complaint = nil
-        Task {
+        asking = Task {
             do {
-                guard let clip = try await ear.listen() else { return }
+                guard let clip = try await ear.listen() else { if !typing { showing = false }; return }          // you left, or you'd rather type
                 thinking = "Thinking"; defer { thinking = nil }
                 let said: [String]
                 do { defer { Ear.forget(clip) }; said = try await AppleTranscriber.forEdits.transcribe(clip) }          // in words, so the recording goes
                 await take(said)
-            } catch { type(); complaint = error.localizedDescription }          // you can still type it
+            } catch { guard !Task.isCancelled else { return }; type(); complaint = error.localizedDescription }          // you can still type it
         }
     }
     /// Shows the words while it works, so you can tell a mishearing from a misunderstanding.
     private func take(_ said: [String]) async {
-        let words = said.last { !$0.isEmpty }.map { "“\($0)”" }; thinking = words ?? "Thinking"; defer { thinking = nil }
-        guard let trouble = await model.tell(picture, said) else { complaint = nil; return }
-        complaint = [words, trouble].compactMap(\.self).joined(separator: " ")
+        guard !Task.isCancelled else { return }
+        let words = said.last { !$0.isEmpty }.map { "“\($0)”" }; thinking = words ?? "Thinking"; defer { thinking = nil; showing = false }
+        guard let trouble = await model.tell(picture, said, showing: showing) else { complaint = nil; return }
+        if !Task.isCancelled { complaint = [words, trouble].compactMap(\.self).joined(separator: " ") }
     }
 
     @ViewBuilder private var shapes: some View {

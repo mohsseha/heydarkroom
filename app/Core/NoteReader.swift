@@ -3,7 +3,7 @@ import Foundation
 import FoundationModels
 
 // Language models that read the notes. Each gets the same question and gives the same kind of answer, so they can be swapped in Settings.
-// A model gets the WORDS of a note, or its SOUND. Never a photo.
+// A model gets the WORDS of a note, or its SOUND. Never a photo. (The one way to show a picture is "Show it" on the photo screen: Glance.)
 
 /// What there is to go on: what the speech engines wrote, the clip itself, and what was shot around it.
 public struct Heard: Sendable {

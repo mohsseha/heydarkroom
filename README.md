@@ -8,11 +8,11 @@ It works without a camera too. Open any photo, tap **Say it**, and talk: "straig
 
 Built for one person, one camera (Sony A7 IV) and one phone (iPhone 18 Pro Max). It may work on others. There is no service behind it and no support. [SPEC.md](SPEC.md) says how it all works, and how well.
 
-## Your photos stay on your phone
-Apple's own speech and language models do the listening, on the phone, for free. The app never sends a photo to anyone. What you save goes to Apple Photos, and from there to your iCloud if you use it. A short log of what you asked for stays on the phone too.
+## Your photos stay on your phone, unless you show one
+Apple's own speech and language models do the listening, on the phone, for free. The app sends a photo to nobody, with one exception: if you picked Gemini and tap **Show it**, the picture on screen goes to Google with your words, that one time. It's a small copy without its name, date or place. A yellow frame shows while it does. What you save goes to Apple Photos, and from there to your iCloud if you use it. A short log of what you asked for stays on the phone too.
 
 ## Bring your own key, if you want one
-Gemini understands looser sentences than Apple's model does. Claude or Gemini can also help with camera notes that aren't clear. Both are off until you choose them in Settings and add your own key. Paste it, or fill it in from Apple's Passwords app. It's kept in the phone's Keychain. What each company gets is written next to the choice. On a free Gemini key, Google may read what it gets. No key comes with the app.
+Gemini understands looser sentences than Apple's model does. Claude or Gemini can also help with camera notes that aren't clear. Both are off until you choose them in Settings and add your own key. Paste it, or fill it in from Apple's Passwords app. It's kept in the phone's Keychain. What each company gets is written next to the choice. On a free Gemini key, Google may read what it gets, photos you show it too. No key comes with the app.
 
 ## Put it on your phone
 You need a Mac with Xcode 27, an iPhone with iOS 27, and an Apple account signed in to Xcode. With a free account the app stops after 7 days, until you run this again.

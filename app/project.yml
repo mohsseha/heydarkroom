@@ -30,9 +30,9 @@ targets:
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
         INFOPLIST_FILE: iOS/Info.plist          # only what Xcode has no setting for
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
-        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "HeyDarkroom shows your photos so you can edit them. They stay on this phone, and none is deleted unless you say so."
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "HeyDarkroom shows your photos so you can edit them. They stay on this phone unless you show one to Gemini, and none is deleted unless you say so."
         INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: "HeyDarkroom adds your finished pictures to Photos."
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "HeyDarkroom listens after you tap Say it, until you stop talking. The recording stays on this phone and is deleted right away."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "HeyDarkroom listens after you tap Say it or Show it, until you stop talking. The recording stays on this phone and is deleted right away."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "HeyDarkroom turns your spoken notes into text on this phone."
       configs:
         Release: { EXCLUDED_SOURCE_FILE_NAMES: Samples }      # the demo pictures are only for tests

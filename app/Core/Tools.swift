@@ -47,13 +47,13 @@ public enum Crop: String, CaseIterable, Codable, Sendable {
 
 /// One thing you asked for.
 public enum Wish: Hashable, Sendable {
-    case step(Step), keep(Placement), noFilm, wholePhoto, undo, startOver, cannot
-    public var inDetail: String { switch self { case .step(let step): step.inDetail; case .keep(let place): place.rawValue; default: "\(self)" } }
+    case step(Step), keep(Placement), hold(Spot), noFilm, wholePhoto, undo, startOver, cannot
+    public var inDetail: String { switch self { case .step(let step): step.inDetail; case .keep(let place): place.rawValue; case .hold(let spot): "keep the \(spot.name)"; default: "\(self)" } }
 }
 
 extension Job {
     /// For the log: a tag that tells one picture from another without naming it, and what's done to it.
-    public var log: String { "[\(String(Darkroom.seed(id), radix: 36).suffix(3))] " + (steps.isEmpty ? "as shot" : steps.map(\.inDetail).joined(separator: ", ")) + (placement == .automatic ? "" : ", \(placement.rawValue)") }
+    public var log: String { "[\(String(Darkroom.seed(id), radix: 36).suffix(3))] " + (steps.isEmpty ? "as shot" : steps.map(\.inDetail).joined(separator: ", ")) + (placement == .automatic ? "" : ", \(placement.rawValue)") + (held.map { ", keep the \($0.name)" } ?? "") }
     /// A warning about a join can name a photo ("09002 is blurry"), and a photo from Photos is named after when it was taken. In the log it's just "photo 2".
     func unnamed(_ text: String) -> String {
         frames.enumerated().flatMap { i, frame in [frame.id, frame.name, ShotCheck.short(frame.name)].map { ($0, "photo \(i + 1)") } }
@@ -77,6 +77,11 @@ extension Job {
                 let turns = steps.compactMap { if case .turn(let degrees) = $0 { degrees } else { nil } }, sides = step == .levelEyes ? 0 : ((turns.first ?? 0) / 90).rounded() * 90
                 steps.removeAll { $0.order == step.order || $0.order == Step.turn(0).order }; steps.append(step); if sides != 0 { steps.append(.turn(sides)) }
             case .step(.mirror): if let at = steps.firstIndex(of: .mirror) { steps.remove(at: at) } else { steps.append(.mirror) }
+            case .step(.closer(.everything, let amount)) where steps.contains(where: { if case .closeOn = $0 { true } else { false } }):
+                steps = steps.map { if case .closeOn(let spot, let before) = $0 { .closeOn(spot, min(before + amount, 100)) } else { $0 } }          // closer still, on the same thing
+            case .step(.closeOn(let spot, let amount)):
+                var total = amount; for step in steps { switch step { case .closer(_, let before), .closeOn(_, let before): total += before; default: break } }
+                steps.removeAll { $0.order == Step.closer(.everything, 0).order }; steps.append(.closeOn(spot, min(total, 100)))
             case .step(.closer(let part, let amount)):
                 var total = amount; for case .closer(part, let before) in steps { total += before }
                 steps.removeAll { $0.order == Step.closer(part, 0).order }; steps.append(.closer(part, min(total, 100)))
@@ -87,10 +92,11 @@ extension Job {
             case .step(let step):
                 // Several photos become one by joining them or by picking the best, not both.
                 let isOne: Set<Step> = [.stitch, .pickEyes]; steps.removeAll { $0.order == step.order || (isOne.contains(step) && isOne.contains($0)) }; steps.append(step)
-            case .keep(let place): placement = place
+            case .keep(let place): placement = place; held = nil
+            case .hold(let spot): held = spot; placement = .automatic
             case .noFilm: steps.removeAll { if case .look = $0 { true } else { false } }
             case .wholePhoto: steps.removeAll { [Step.xpan.order, Step.closer(.everything, 0).order].contains($0.order) }
-            case .startOver: steps.removeAll { $0 != .stitch && $0 != .pickEyes }; placement = .automatic
+            case .startOver: steps.removeAll { $0 != .stitch && $0 != .pickEyes }; placement = .automatic; held = nil
             case .undo, .cannot: break
             }
         }

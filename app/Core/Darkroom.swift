@@ -35,6 +35,8 @@ public struct Developed: Sendable, Identifiable {
     public var isFromRaw = false
     /// When you asked for the best of several: the top three, best first.
     public var choices: [Frame] = []
+    /// Where things in the photo went when it was turned and brought closer, in shares from the bottom left. Before the crop to a shape.
+    var trail = CGAffineTransform.identity
     public var id: String { job.id }
     /// The same job, tied to what it was really made from. Made again at full size, it can't turn to a raw that has arrived since.
     public var asSeen: Job {
@@ -330,7 +332,7 @@ public struct Darkroom: Sendable {
         }
 
         var finder = finder, aim = job.placement
-        var image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene(), found: [String] = []
+        var image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene(), found: [String] = [], trail = CGAffineTransform.identity
         do {
             if stitching { image = try await stitch(job, fitting, &warnings, &source) }
             else {
@@ -348,21 +350,27 @@ public struct Darkroom: Sendable {
             if aim == .automatic, job.steps.contains(where: { if case .closer(.eyes, _) = $0 { true } else { false } }) { aim = .eyes }
             for step in job.steps where step.isMove {
                 // The same is done to the small one, so the next step finds things where they are by then.
-                func move(_ how: (CIImage) -> CIImage) { image = how(image); seen = how(seen) }
+                func move(_ path: CGAffineTransform, _ how: (CIImage) -> CIImage) { image = how(image); seen = how(seen); trail = trail.concatenating(path) }
+                func swing(by degrees: Double) { move(Swing(degrees, seen.extent.size).path) { $0.turned(degrees) } }
                 switch step {
-                case .straighten: if let turn = await Scene.tilt(of: seen, context: context) { move { $0.turned(turn) }; found.append("horizon off by \(String(format: "%.1f", turn))°") } else { warnings.append("Nothing in it shows what's level, so it isn't straightened.") }
+                case .straighten: if let turn = await Scene.tilt(of: seen, context: context) { swing(by: turn); found.append("horizon off by \(String(format: "%.1f", turn))°") } else { warnings.append("Nothing in it shows what's level, so it isn't straightened.") }
                 case .levelEyes:
                     if onEvent != nil { found.append(Self.count(await Scene.faces(in: seen, context: context))) }
-                    if let turn = await Scene.eyeTilt(of: seen, context: context) { move { $0.turned(turn) }; found.append("eyes off by \(String(format: "%.1f", turn))°") } else { warnings.append("Couldn't find any eyes, so it isn't turned.") }
-                case .turn(let degrees): move { $0.turned(degrees) }
-                case .mirror: move { $0.mirrored() }
+                    if let turn = await Scene.eyeTilt(of: seen, context: context) { swing(by: turn); found.append("eyes off by \(String(format: "%.1f", turn))°") } else { warnings.append("Couldn't find any eyes, so it isn't turned.") }
+                case .turn(let degrees): swing(by: degrees)
+                case .mirror: move(.mirror) { $0.mirrored() }
                 case .closer(let part, let amount):
                     let faces = await Scene.faces(in: seen, context: context), box = Scene.box(of: part, faces); found.append(Self.count(faces))
                     if part != .everything, box == nil { warnings.append("Couldn't find \(part == .eyes ? "any eyes" : "a face"), so it isn't cropped closer.") }
                     else { let window = Scene.window(on: box, isThing: part != .everything, amount)
                         // This close there may be no whole face left to find, so remember where it is.
                         if let kept = Scene.box(of: aim == .eyes ? .eyes : .face, faces) { finder.known = CGPoint(x: (kept.midX - window.minX) / window.width, y: (kept.midY - window.minY) / window.height) }
-                        move { $0.cropped(toShare: window) } }
+                        move(.into(window)) { $0.cropped(toShare: window) } }
+                case .closeOn(let spot, let amount):
+                    let box = spot.box.applying(trail).intersection(.unit)
+                    if box.isEmpty { warnings.append("The \(spot.name) isn't in the picture any more, so it isn't cropped closer.") }
+                    else { let window = Scene.window(on: box, isThing: true, amount); finder.known = CGPoint(x: (box.midX - window.minX) / window.width, y: (box.midY - window.minY) / window.height); finder.thing = spot.name
+                        move(.into(window)) { $0.cropped(toShare: window) } }
                 default: break
                 }
             }
@@ -373,6 +381,7 @@ public struct Darkroom: Sendable {
         try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
         if let shape = job.shape {
             finder.shape = shape
+            if let held = job.held { let box = held.box.applying(trail).intersection(.unit); if !box.isEmpty { finder.known = CGPoint(x: box.midX, y: box.midY); finder.thing = held.name } }
             let isMade = stitching || job.film != nil || source.isRaw || job.steps.contains(where: \.hasDetails), isTurned = job.steps.contains(where: \.isMove)
             // Faces are easier to find in the camera's own picture than in a film look.
             let plain = stitching || isTurned || (job.film == nil && source.isRaw) ? image : try PhotoFile.open(copy, fitting: fitting)
@@ -401,7 +410,7 @@ public struct Darkroom: Sendable {
         if stitching, strip == nil { before = after; full = after }
         let e = image.extent
         if quick { onEvent?((["shown \(job.log)", "\(Int(e.width)) x \(Int(e.height)) from \(source.isRaw ? "raw" : "picture")"] + found + warnings.map { "warning: \(job.unnamed($0))" }).joined(separator: " | ")) }
-        return Developed(job: job, frames: stitching ? job.frames : [frame], before: before, full: full, after: after, strip: strip, warnings: warnings + [source.inexact].compactMap(\.self), inexact: source.inexact, isFromRaw: source.isRaw, choices: choices)
+        return Developed(job: job, frames: stitching ? job.frames : [frame], before: before, full: full, after: after, strip: strip, warnings: warnings + [source.inexact].compactMap(\.self), inexact: source.inexact, isFromRaw: source.isRaw, choices: choices, trail: trail)
     }
     private static func count(_ faces: [Scene.Face]) -> String {
         guard let near = faces.map({ max($0.box.width, $0.box.height) }).max() else { return "no faces" }

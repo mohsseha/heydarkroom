@@ -16,7 +16,7 @@ struct SettingsView: View {
             List {
                 Section {
                     ForEach(Listener.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: listener == choice) { listener = choice } }
-                } header: { Text("When you say what to do") } footer: { Text("Gemini understands more, and gets only your words. Without a signal, the phone does it.") }
+                } header: { Text("When you say what to do") } footer: { Text("Gemini understands more. “Say it” sends only your words. “Show it” sends the photo on screen too: small, without its name, date or place. Without a signal, the phone does “Say it” by itself.") }
                 if listener == .gemini { KeySection(company: .gemini, model: backup.company == .gemini ? backup : .geminiLight) }
                 Section {
                     ForEach(Backup.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: backup == choice) { backup = choice } }
@@ -28,7 +28,7 @@ struct SettingsView: View {
                     Text("Worked out on this phone, from other photos you took around the same time.")
                 }
                 Section { Toggle("Debug", isOn: $debugs).tint(Color.safelight) } footer: {
-                    Text("Asks both Gemini and Apple what you meant, and writes down what each said, on this phone. You still get the answer of the one you picked.")
+                    Text("Asks both Gemini and Apple what you meant, so your words go to Google even if you picked Apple. Both answers are written down on this phone. You still get the one you picked.")
                 }
                 if debugs, listener != .gemini, backup.company != .gemini { KeySection(company: .gemini, model: .geminiLight) }
             }
@@ -67,7 +67,7 @@ private struct KeySection: View {
             Button(checking ? "Checking…" : "Check it works") { check() }.disabled(key.isEmpty || checking)
             if let verdict { Label(verdict.text, systemImage: verdict.isGood ? "checkmark.circle" : "exclamationmark.triangle").foregroundStyle(verdict.isGood ? .green : .orange).accessibilityIdentifier("verdict") }
             Link("Get a key", destination: company.keys)
-        } footer: { Text("Paste it, or fill it in from Passwords. It stays on this phone and goes only to \(company.rawValue). Each time costs about a cent, or less.\(company == .gemini ? " On a free key, Google may read what it gets and use it to improve its products. On a paid one it doesn't." : "")") }
+        } footer: { Text("Paste it, or fill it in from Passwords. It stays on this phone and goes only to \(company.rawValue). Each time costs about a cent, or less.\(company == .gemini ? " On a free key, Google may read what it gets, photos you show it too, and use it to improve its products. On a paid one it doesn't." : "")") }
         .onAppear { key = Keychain.key(for: company) ?? "" }
         .onChange(of: model) { verdict = nil }
         .onChange(of: key) { old, new in guard new != Keychain.key(for: company) ?? "" else { return }; Keychain.save(new, for: company); verdict = nil; room.useBackup() }
@@ -93,7 +93,7 @@ extension Listener {
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "listener") }
     }
     var title: String { self == .apple ? "Apple" : "Gemini" }
-    var detail: String { self == .apple ? "On this phone, free" : "Your words go to Google, never a photo" }
+    var detail: String { self == .apple ? "On this phone, free" : "Gets your words, and what you show it" }
 }
 
 extension Backup {
@@ -105,7 +105,7 @@ extension Backup {
     static var ready: (any NoteReader)? { chosen.reader(key: chosen.company.flatMap(Keychain.key)) }
     var detail: String {
         switch self {
-        case .none: "Nothing leaves the phone"
+        case .none: "Notes stay on the phone"
         case .claudeLight, .geminiLight: "Quick and cheap"
         case .claudeHeavy, .geminiHeavy: "Smarter, slower"
         }

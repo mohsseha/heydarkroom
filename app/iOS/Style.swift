@@ -36,8 +36,8 @@ struct Tile: View {
     @Environment(\.isEnabled) private var isEnabled
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) { if let icon { Image(systemName: icon) }; Text(title).lineLimit(1).minimumScaleFactor(0.65) }
-                .font(.subheadline.weight(.medium)).padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 44)
+            HStack(spacing: 5) { if let icon { Image(systemName: icon) }; Text(title).lineLimit(1).minimumScaleFactor(0.65) }
+                .font(.subheadline.weight(.medium)).padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(isOn ? Color.safelight : isEnabled ? .white : .quiet.opacity(0.5)).background(Color.bench, in: .rect(cornerRadius: .corner))
                 .overlay { if isOn { RoundedRectangle(cornerRadius: .corner).strokeBorder(Color.safelight, lineWidth: 2) } }.contentShape(.rect)
         }

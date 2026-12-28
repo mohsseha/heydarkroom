@@ -151,6 +151,29 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
     }
 }
 
+/// A turn, clockwise: whole quarters, the rest of it, and the size of the largest piece of the same shape without empty corners.
+struct Swing {
+    let quarters: Int, rest: Double, size: CGSize, from: CGSize
+    init(_ degrees: Double, _ from: CGSize) {
+        let whole = (degrees / 90).rounded(), left = degrees - whole * 90; quarters = Int(whole); rest = abs(left) > 0.04 ? left : 0; self.from = from
+        let isOnItsSide = Int(whole) % 2 != 0, w = isOnItsSide ? from.height : from.width, h = isOnItsSide ? from.width : from.height
+        guard rest != 0 else { size = CGSize(width: w, height: h); return }
+        let a = abs(rest) * .pi / 180, fits = min(w / (w * cos(a) + h * sin(a)), h / (w * sin(a) + h * cos(a)))
+        size = CGSize(width: (w * fits / 2).rounded(.down) * 2 - 2, height: (h * fits / 2).rounded(.down) * 2 - 2)
+    }
+    /// Where things go, in shares from the bottom left.
+    var path: CGAffineTransform {
+        CGAffineTransform(translationX: -0.5, y: -0.5).concatenating(.init(scaleX: from.width, y: from.height)).concatenating(.init(rotationAngle: -(Double(quarters) * 90 + rest) * .pi / 180))
+            .concatenating(.init(scaleX: 1 / size.width, y: 1 / size.height)).concatenating(.init(translationX: 0.5, y: 0.5))
+    }
+}
+extension CGAffineTransform {
+    /// Where things go when it's cropped to this window, or mirrored. In shares from the bottom left.
+    static func into(_ window: CGRect) -> CGAffineTransform { CGAffineTransform(translationX: -window.minX, y: -window.minY).concatenating(.init(scaleX: 1 / window.width, y: 1 / window.height)) }
+    static let mirror = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 1, ty: 0)
+}
+extension CGRect { static let unit = CGRect(x: 0, y: 0, width: 1, height: 1) }
+
 extension CIImage {
     func mirrored() -> CIImage { let e = extent; return transformed(by: CGAffineTransform(translationX: e.minX + e.maxX, y: 0).scaledBy(x: -1, y: 1)).settingProperties(properties) }
     /// `window` is in shares of the picture, from its bottom left. Whole, even pixels.
@@ -161,12 +184,11 @@ extension CIImage {
     }
     /// Turned clockwise, and cut to the largest piece of the same shape without empty corners.
     func turned(_ degrees: Double) -> CIImage {
-        let quarters = (degrees / 90).rounded(), rest = degrees - quarters * 90, e = extent
+        let e = extent, swing = Swing(degrees, e.size), quarters = swing.quarters, rest = swing.rest, size = swing.size
         func home(_ image: CIImage) -> CIImage { image.transformed(by: .init(translationX: -image.extent.minX, y: -image.extent.minY)) }
-        let sides: [CGImagePropertyOrientation] = [.up, .right, .down, .left], upright = home(quarters == 0 ? self : oriented(sides[((Int(quarters) % 4) + 4) % 4]))
-        guard abs(rest) > 0.04 else { return upright }
-        let w = upright.extent.width, h = upright.extent.height, a = abs(rest) * .pi / 180, fits = min(w / (w * cos(a) + h * sin(a)), h / (w * sin(a) + h * cos(a)))
-        let size = CGSize(width: (w * fits / 2).rounded(.down) * 2 - 2, height: (h * fits / 2).rounded(.down) * 2 - 2)
+        let sides: [CGImagePropertyOrientation] = [.up, .right, .down, .left], upright = home(quarters == 0 ? self : oriented(sides[((quarters % 4) + 4) % 4]))
+        guard rest != 0 else { return upright }
+        let w = upright.extent.width, h = upright.extent.height
         let turn = CGAffineTransform(translationX: w / 2, y: h / 2).rotated(by: -rest * .pi / 180).translatedBy(x: -w / 2, y: -h / 2)
         let box = CGRect(x: ((w - size.width) / 2).rounded(), y: ((h - size.height) / 2).rounded(), width: size.width, height: size.height)
         return home(upright.clampedToExtent().samplingLinear().transformed(by: turn).cropped(to: box)).settingProperties(e.isEmpty ? [:] : properties)

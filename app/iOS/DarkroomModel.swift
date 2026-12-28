@@ -302,17 +302,19 @@ final class DarkroomModel {
         Picture(Job(id: "app|\(UUID().uuidString)", frames: frames.sorted { $0.capturedAt < $1.capturedAt }, steps: steps))
     }
     /// You said or typed what to do. It goes on top of what's there, and Undo takes it back. Returns why not, when it can't.
-    func tell(_ picture: Picture, _ said: [String]) async -> String? {
+    /// `showing`: you tapped "Show it", so Gemini gets the picture along with your words. Nothing else in the app sends one.
+    func tell(_ picture: Picture, _ said: [String], showing: Bool = false) async -> String? {
         let before = picture.job.log
         do {
-            let trouble = try await carryOut(said, on: picture)
+            let trouble = try await carryOut(said, on: picture, showing: showing)
             room.onEvent?("was \(before), now \(picture.job.log)" + (trouble.map { " | told you: \($0)" } ?? "")); return trouble
         } catch { room.onEvent?("nothing changed: \(before)"); return error.localizedDescription }          // the kind of trouble is in the log already
     }
-    private func carryOut(_ said: [String], on picture: Picture) async throws -> String? {
+    private func carryOut(_ said: [String], on picture: Picture, showing: Bool) async throws -> String? {
         let wishes: [Wish], limit = "I can't do that. I can change light, contrast, warmth and color, straighten, turn, crop, and put a film on."
-        let key = Keychain.key(for: .gemini)
-        wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? key : nil, debug: UserDefaults.standard.bool(forKey: Listener.debugs) ? key ?? "" : nil)
+        let key = Keychain.key(for: .gemini), glance = showing ? try await glance(at: picture) : nil
+        wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? key : nil, showing: glance, debug: UserDefaults.standard.bool(forKey: Listener.debugs) ? key ?? "" : nil)
+        if showing { try Task.checkCancellation() }          // you left the photo meanwhile
         let steps = wishes.compactMap { if case .step(let step) = $0 { step } else { nil } }, isOne = steps.contains(.stitch) || steps.contains(.pickEyes)
         if wishes.isEmpty { return "I didn't catch that." }
         if wishes.allSatisfy({ $0 == .cannot }) { return limit }
