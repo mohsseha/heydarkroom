@@ -30,5 +30,8 @@ The film looks start from Fujifilm's own color tables, which can't be shared her
 
 Fujifilm, Kodak, Ilford, Hasselblad, Sony and their film and camera names belong to their owners. This project has nothing to do with any of them.
 
+## License
+[MIT](LICENSE). Borrowed parts keep their own licenses, listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+
 ## Thanks
 [OpenCV](https://opencv.org) (Apache 2.0) works out how photos line up, through [opencv-spm](https://github.com/yeatse/opencv-spm). The film grain uses pcg4d, by Mark Jarzynski and Marc Olano (MIT). Their license texts are in [THIRD-PARTY.md](THIRD-PARTY.md).
