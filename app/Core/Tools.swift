@@ -48,7 +48,9 @@ public enum Crop: String, CaseIterable, Codable, Sendable {
 /// One thing you asked for.
 public enum Wish: Hashable, Sendable {
     case step(Step), keep(Placement), hold(Spot), noFilm, wholePhoto, undo, startOver, cannot
-    public var inDetail: String { switch self { case .step(let step): step.inDetail; case .keep(let place): place.rawValue; case .hold(let spot): "keep the \(spot.name)"; default: "\(self)" } }
+    /// It's about a thing nobody can find without looking at the photo.
+    case see(String)
+    public var inDetail: String { switch self { case .step(let step): step.inDetail; case .keep(let place): place.rawValue; case .hold(let spot): "keep the \(spot.name)"; case .see(let thing): "has to see the \(thing)"; default: "\(self)" } }
 }
 
 extension Job {
@@ -97,7 +99,7 @@ extension Job {
             case .noFilm: steps.removeAll { if case .look = $0 { true } else { false } }
             case .wholePhoto: steps.removeAll { [Step.xpan.order, Step.closer(.everything, 0).order].contains($0.order) }
             case .startOver: steps.removeAll { $0 != .stitch && $0 != .pickEyes }; placement = .automatic; held = nil
-            case .undo, .cannot: break
+            case .undo, .cannot, .see: break
             }
         }
         steps = steps.inOrder

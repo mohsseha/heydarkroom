@@ -5,6 +5,9 @@ import Observation
 /// Listens to one request: from the tap until you stop talking, or tap again. The recording stays on the phone, and goes as soon as it's in words.
 @MainActor @Observable final class Ear {
     private(set) var isListening = false
+    /// How the last time went, for the log. And whether anyone spoke.
+    @ObservationIgnored private(set) var account = ""
+    @ObservationIgnored private(set) var spoke = false
     private enum End { case enough, never }
     @ObservationIgnored private var end: End?
 
@@ -35,13 +38,13 @@ import Observation
             guard recorder.isRecording else { break }          // a phone call took the microphone
             if pause.hears(Double(recorder.averagePower(forChannel: 0)), at: recorder.currentTime) { break }
         }
-        recorder.stop()
+        spoke = pause.spoke; account = String(format: "listened %.1f s, ", recorder.currentTime) + (spoke ? "heard a voice" : "heard no voice"); recorder.stop()
         guard end != .never, !Task.isCancelled else { Self.forget(file); return nil }
         return file          // even if it seemed quiet: whether anyone spoke is for the speech engines to say
     }
     #if DEBUG
     /// For the simulator: looks as if it listens, until you tap.
-    func pretend() async -> Bool { end = nil; isListening = true; defer { isListening = false }; while end == nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }; return end == .enough }
+    func pretend() async -> Bool { spoke = false; account = "pretended to listen"; end = nil; isListening = true; defer { isListening = false }; while end == nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }; return end == .enough }
     #endif
     /// You're done talking.
     func stop() { end = .enough }

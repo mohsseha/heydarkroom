@@ -26,6 +26,13 @@ final class Picture: Identifiable {
     /// Carried out. The page can still show what you decided while it closes, or after something stopped the rest.
     var isDone = false
 
+    /// What you asked for last, until you change something yourself. So it can be asked again with the photo, without saying it twice.
+    struct Request { let said: [String], wasShown: Bool, before: Job }
+    var request: Request?
+    /// Why you didn't get all of it. One at a time, the latest. `needsPhoto`: it could be done by someone who sees the photo.
+    struct Reply: Equatable { let text: String; var needsPhoto = false }
+    var reply: Reply?
+
     fileprivate(set) var result: Developed?
     fileprivate(set) var problem: String?
     fileprivate(set) var isWorking = false
@@ -41,14 +48,32 @@ final class Picture: Identifiable {
     }
     private func change(to next: Job) {
         guard next != job else { return }
-        past = past.suffix(30) + [(job, position)]
-        if next.shape != job.shape || next.placement != job.placement || next.held != job.held { position = nil }          // where one crop sat says nothing about another
+        past = past.suffix(30) + [(job, position)]; request = nil; reply = nil
+        if !Self.cropsAlike(next, job) { position = nil }          // where one crop sat says nothing about another
         if next.placement != job.placement || next.held != job.held { result = nil }
         job = next; problem = nil
     }
+    private static func cropsAlike(_ a: Job, _ b: Job) -> Bool { a.shape == b.shape && a.placement == b.placement && a.held == b.held && a.steps.filter(\.isCloser) == b.steps.filter(\.isCloser) }
     /// What you said, on top of what's there already.
     func take(_ wishes: [Wish]) { if wishes.contains(.undo) { undo() } else { var next = job; next.take(wishes); change(to: next) } }
-    func undo() { guard let last = past.popLast() else { return }; if last.job.placement != job.placement || last.job.held != job.held { result = nil }; (job, position) = last; problem = nil }
+    func undo() { guard let last = past.popLast() else { return }; if last.job.placement != job.placement || last.job.held != job.held { result = nil }; (job, position) = last; problem = nil; request = nil; reply = nil }
+    /// It's made. What it looked for and didn't find, it didn't do: that's no part of your edit, and there's nothing to undo.
+    fileprivate func take(_ made: Developed) {
+        result = made; problem = nil
+        guard !made.idle.isEmpty else { return }
+        var rest = job; rest.steps.removeAll(where: made.idle.contains)
+        if let last = past.last {
+            // Straightening took the place of what you had turned by hand. It found nothing to go by, so that's back.
+            if made.idle.contains(where: \.isLeveling), !rest.steps.contains(where: \.isTurning) { rest.steps = (rest.steps + last.job.steps.filter { $0.isTurning && !made.idle.contains($0) }).inOrder }
+            // The same for a closer crop. And the crop is where you had put it, unless you've moved it since.
+            if made.idle.contains(where: \.isCloser), !rest.steps.contains(where: \.isCloser) { rest.steps = (rest.steps + last.job.steps.filter { $0.isCloser && !made.idle.contains($0) }).inOrder }
+            if position == nil, Self.cropsAlike(rest, last.job) { position = last.position }
+            if rest.steps == last.job.steps, rest.start == last.job.start, rest.shape == nil || (rest.placement == last.job.placement && rest.held == last.job.held) { rest = last.job; past.removeLast() }
+        }
+        if rest.steps == job.steps.filter({ !made.idle.contains($0) }) { result?.job = rest }          // the same picture, so it needn't be made again
+        job = rest
+        reply = Reply(text: made.missed.joined(separator: " "), needsPhoto: request?.wasShown == false && made.idle.contains(where: \.isCloser))
+    }
     var film: Film? {
         get { job.film }
         set { set(job.steps.filter { if case .look = $0 { false } else { true } } + (newValue.map { [.look($0)] } ?? [])) }
@@ -107,8 +132,9 @@ extension DarkroomModel {
             var made = try await room.develop(job, position: picture.position, using: chosen, quick: true)
             guard isLatest() else { return }
             if chosen != nil, let before = picture.result?.choices, !before.isEmpty { made.choices = before }
-            picture.result = made; picture.problem = nil
+            picture.take(made)
             if job.steps.isEmpty { picture.rawShot = made.after }
+            if !made.idle.isEmpty { room.onEvent?("left out what it couldn't find, now \(picture.job.log)") }
             room.onTimes?("asked for to shown: \(String(format: "%.2f", Date.now.timeIntervalSince(asked))) s")
         } catch {
             guard isLatest() else { return }
@@ -145,14 +171,15 @@ extension DarkroomModel {
         return made.after
     }
     /// The picture on screen, to show to Gemini: exactly what you see, small, and nothing else about it.
-    func glance(at picture: Picture) async throws -> Glance {
+    func glance(at picture: Picture, since before: Job? = nil) async throws -> Glance {
         if picture.isSeparate { throw Trouble("Join them first, or open one of them.") }
         if picture.isPlain {
             guard let frame = picture.result?.frames.first ?? picture.frames.last, let photo = await room.original(of: frame) else { throw Trouble("That photo isn't here yet. Try again in a moment.") }
             return try await room.glance(at: photo)
         }
+        await develop(picture)
         guard picture.isReady, let made = picture.result else { throw Trouble("That picture isn't ready yet. Try again in a moment.") }
-        return try await room.glance(at: made.after, made, position: picture.position)
+        return try await room.glance(at: made.after, made, position: picture.position, since: before)
     }
     struct Trouble: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
 }

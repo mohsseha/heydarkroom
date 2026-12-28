@@ -14,3 +14,7 @@ test_photos/loose_samples/00_river.jpg	fix it
 test_photos/loose_samples/09_dunes.jpg	make it artistic
 test_photos/loose_samples/04_skyline.jpg	make it pop
 test_photos/loose_samples/07_street.jpg	make it much more vibrant
+test_photos/loose_samples/10_glasshouse.jpg	Crop in titan the house, nothing else.	0.575 0.41
+test_photos/loose_samples/10_glasshouse.jpg	Get clothes sir on the house	0.575 0.41
+test_photos/loose_samples/10_glasshouse.jpg	crop in on the little house and warm it up	0.575 0.41
+test_photos/loose_samples/10_glasshouse.jpg	make it a square around the house	0.575 0.41

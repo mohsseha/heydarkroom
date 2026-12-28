@@ -32,14 +32,18 @@ struct Tile: View {
     /// What VoiceOver says, when the word alone is too short.
     var spoken: String?
     var isOn = false
+    /// Only as wide as its word, beside something else.
+    var isSmall = false
+    /// Solid yellow: the one thing to do now.
+    var isMain = false
     let action: () -> Void
     @Environment(\.isEnabled) private var isEnabled
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) { if let icon { Image(systemName: icon) }; Text(title).lineLimit(1).minimumScaleFactor(0.65) }
-                .font(.subheadline.weight(.medium)).padding(.horizontal, 4).frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(isOn ? Color.safelight : isEnabled ? .white : .quiet.opacity(0.5)).background(Color.bench, in: .rect(cornerRadius: .corner))
-                .overlay { if isOn { RoundedRectangle(cornerRadius: .corner).strokeBorder(Color.safelight, lineWidth: 2) } }.contentShape(.rect)
+            HStack(spacing: 7) { if let icon { Image(systemName: icon).foregroundStyle(isMain ? .black : isEnabled ? Color.safelight : .quiet.opacity(0.5)) }; Text(title).lineLimit(1).minimumScaleFactor(0.65) }
+                .font(.subheadline.weight(.medium)).padding(.horizontal, isSmall ? 12 : 4).frame(maxWidth: isSmall ? nil : .infinity, minHeight: isSmall ? 36 : 44).fixedSize(horizontal: isSmall, vertical: false)
+                .foregroundStyle(isMain ? .black : isOn ? Color.safelight : isEnabled ? .white : .quiet.opacity(0.5)).background(isMain ? Color.safelight : .bench, in: .rect(cornerRadius: .corner))
+                .overlay { if isOn { RoundedRectangle(cornerRadius: .corner).strokeBorder(Color.safelight, lineWidth: 2) } }.contentShape(.rect.inset(by: isSmall ? -4 : 0))
         }
         .buttonStyle(.plain).accessibilityLabel(spoken ?? title).accessibilityAddTraits(isOn ? .isSelected : []).dynamicTypeSize(...DynamicTypeSize.xxLarge)
     }

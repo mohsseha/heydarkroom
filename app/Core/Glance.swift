@@ -17,14 +17,21 @@ public struct Glance: Sendable {
     func spot(_ box: [Double], _ name: String) -> Spot? {
         guard box.count == 4, box.allSatisfy({ (0...1000).contains($0) }), box[2] > box[0], box[3] > box[1] else { return nil }
         let there = CGRect(x: box[1] / 1000, y: 1 - box[2] / 1000, width: (box[3] - box[1]) / 1000, height: (box[2] - box[0]) / 1000).applying(home).intersection(.unit)
-        let words = name.lowercased().split(separator: " ").drop { ["the", "a", "an"].contains($0) }.prefix { !["in", "on", "with", "at", "of", "near", "sitting", "standing"].contains($0) }.prefix(3).joined(separator: " ")
-        return there.isEmpty ? nil : Spot(there, words.isEmpty ? "subject" : words)
+        return there.isEmpty ? nil : Spot(there, Spot.name(name.isEmpty ? "it" : name, or: "subject"))
+    }
+}
+extension Spot {
+    /// "The girl in red" is "girl": short enough for "Closer on the girl". `or` is for when it's only "it" or "her". Nothing stays nothing.
+    static func name(_ said: String, or other: String) -> String {
+        let words = said.lowercased().split(separator: " ").drop { ["the", "a", "an", "my", "his", "her", "its", "their", "this", "that", "him", "them", "it"].contains($0) }.prefix { !["in", "on", "with", "at", "of", "near", "sitting", "standing"].contains($0) }.prefix(3).joined(separator: " ")
+        return words.isEmpty && !said.allSatisfy(\.isWhitespace) ? other : words
     }
 }
 
 extension Darkroom {
     /// `made` is the edit on screen, and `position` where you moved its crop. Without an edit it's the photo itself.
-    @concurrent public func glance(at photo: URL, _ made: Developed? = nil, position: Double? = nil) async throws -> Glance {
+    /// `before`: what to say has been done, when the rest of the edit is about to be done again.
+    @concurrent public func glance(at photo: URL, _ made: Developed? = nil, position: Double? = nil, since before: Job? = nil) async throws -> Glance {
         var url = photo, window = CGRect.unit, home = CGAffineTransform.identity
         if let made {
             url = made.after; home = made.trail.inverted()
@@ -39,6 +46,6 @@ extension Darkroom {
               let out = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil) else { throw DarkroomError.unreadable("This picture") }
         CGImageDestinationAddImage(out, pixels, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         guard CGImageDestinationFinalize(out) else { throw DarkroomError.unreadable("This picture") }
-        return Glance(jpeg: jpeg as Data, home: home, done: made?.job.steps.map(\.title).joined(separator: ", ") ?? "")
+        return Glance(jpeg: jpeg as Data, home: home, done: (before ?? made?.job)?.steps.map(\.title).joined(separator: ", ") ?? "")
     }
 }

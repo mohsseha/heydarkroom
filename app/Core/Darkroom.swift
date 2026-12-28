@@ -20,7 +20,7 @@ public struct FinishedPhoto: Sendable {
 public protocol ResultSaver: Sendable { func save(_ photo: FinishedPhoto) async throws -> String }
 
 public struct Developed: Sendable, Identifiable {
-    public let job: Job
+    public var job: Job
     public let frames: [Frame]         // the photos this picture was really made from
     public let before: URL             // working copy of the original
     public let full: URL               // finished colour, not cropped yet (for moving the strip)
@@ -29,6 +29,8 @@ public struct Developed: Sendable, Identifiable {
     public var isUntouched = false
     public var strip: StripChoice?
     public var warnings: [String] = []
+    /// What wasn't done, because what it's about isn't in the photo. And that in words, which are among the warnings too.
+    public var idle: [Step] = [], missed: [String] = []
     /// The film look couldn't start from a raw, and why. It's among the warnings too.
     public var inexact: String?
     /// What it was really made from.
@@ -332,7 +334,7 @@ public struct Darkroom: Sendable {
         }
 
         var finder = finder, aim = job.placement
-        var image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene(), found: [String] = [], trail = CGAffineTransform.identity
+        var idle: [Step] = [], missed: [String] = [], image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene(), found: [String] = [], trail = CGAffineTransform.identity
         do {
             if stitching { image = try await stitch(job, fitting, &warnings, &source) }
             else {
@@ -341,40 +343,43 @@ public struct Darkroom: Sendable {
                     if job.startsFromRaw([frame]), hasRaw(frame), frame.versions?.isEdited == true { var asShot = job, unused = Source(); asShot.steps = []; asShot.start = .raw; seen = try plain(frame, copy, asShot, Scene.size, Scene(), &unused) }
                     else { seen = try PhotoFile.open(copy, fitting: Scene.size) }
                 }
-                if job.tweaks.contains(where: \.part.isPlace) { scene = await Scene.look(at: seen, for: job.tweaks, context: context); warnings += scene.warnings }
+                if job.tweaks.contains(where: \.part.isPlace) { scene = await Scene.look(at: seen, for: job.tweaks, context: context); source.lacks(scene) }
                 if let film = job.film { image = try look(film, frame, job, fitting, scene, &source) } else { image = try plain(frame, copy, job, fitting, scene, &source) }
             }
             if job.film?.isMonochrome == true { image = try Tuning.tone(Self.toning(job), image) }
             if stitching { seen = image }
+            missed = source.missed; idle = job.tweaks.filter { source.missing.contains($0.part) }.map(Step.tune)
             // Closer on the eyes, then a strip: the strip is about the eyes too.
             if aim == .automatic, job.steps.contains(where: { if case .closer(.eyes, _) = $0 { true } else { false } }) { aim = .eyes }
             for step in job.steps where step.isMove {
                 // The same is done to the small one, so the next step finds things where they are by then.
                 func move(_ path: CGAffineTransform, _ how: (CIImage) -> CIImage) { image = how(image); seen = how(seen); trail = trail.concatenating(path) }
+                func isMissing(_ what: String) { missed.append(what); idle.append(step) }
                 func swing(by degrees: Double) { move(Swing(degrees, seen.extent.size).path) { $0.turned(degrees) } }
                 switch step {
-                case .straighten: if let turn = await Scene.tilt(of: seen, context: context) { swing(by: turn); found.append("horizon off by \(String(format: "%.1f", turn))°") } else { warnings.append("Nothing in it shows what's level, so it isn't straightened.") }
+                case .straighten: if let turn = await Scene.tilt(of: seen, context: context) { swing(by: turn); found.append("horizon off by \(String(format: "%.1f", turn))°") } else { isMissing("Nothing in it shows what's level.") }
                 case .levelEyes:
                     if onEvent != nil { found.append(Self.count(await Scene.faces(in: seen, context: context))) }
-                    if let turn = await Scene.eyeTilt(of: seen, context: context) { swing(by: turn); found.append("eyes off by \(String(format: "%.1f", turn))°") } else { warnings.append("Couldn't find any eyes, so it isn't turned.") }
+                    if let turn = await Scene.eyeTilt(of: seen, context: context) { swing(by: turn); found.append("eyes off by \(String(format: "%.1f", turn))°") } else { isMissing("Couldn't find any eyes.") }
                 case .turn(let degrees): swing(by: degrees)
                 case .mirror: move(.mirror) { $0.mirrored() }
                 case .closer(let part, let amount):
                     let faces = await Scene.faces(in: seen, context: context), box = Scene.box(of: part, faces); found.append(Self.count(faces))
-                    if part != .everything, box == nil { warnings.append("Couldn't find \(part == .eyes ? "any eyes" : "a face"), so it isn't cropped closer.") }
+                    if part != .everything, box == nil { isMissing("Couldn't find \(part == .eyes ? "any eyes" : "a face").") }
                     else { let window = Scene.window(on: box, isThing: part != .everything, amount)
                         // This close there may be no whole face left to find, so remember where it is.
                         if let kept = Scene.box(of: aim == .eyes ? .eyes : .face, faces) { finder.known = CGPoint(x: (kept.midX - window.minX) / window.width, y: (kept.midY - window.minY) / window.height) }
                         move(.into(window)) { $0.cropped(toShare: window) } }
                 case .closeOn(let spot, let amount):
                     let box = spot.box.applying(trail).intersection(.unit)
-                    if box.isEmpty { warnings.append("The \(spot.name) isn't in the picture any more, so it isn't cropped closer.") }
+                    if box.isEmpty { isMissing("The \(spot.name) isn't in the picture any more.") }
                     else { let window = Scene.window(on: box, isThing: true, amount); finder.known = CGPoint(x: (box.midX - window.minX) / window.width, y: (box.midY - window.minY) / window.height); finder.thing = spot.name
                         move(.into(window)) { $0.cropped(toShare: window) } }
                 default: break
                 }
             }
         } catch { throw job.start == .raw && Self.isBadRaw(error) ? DarkroomError.badRaw : error }
+        missed = missed.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }; warnings += missed          // no face to brighten and none to crop to is one thing to say
         // The same edit of the raw and of the finished picture must never be taken for one another.
         // Nor may two photos: another of the best three, or two taken in the same second.
         let place = try folder(job).appending(path: source.isRaw ? "from-raw" : "from-picture").appending(path: String(Self.seed(((stitching ? job.frames : [frame]).map(\.id) + job.steps.filter(\.hasDetails).map { "\($0)" }).joined(separator: "|")), radix: 36))
@@ -410,14 +415,17 @@ public struct Darkroom: Sendable {
         if stitching, strip == nil { before = after; full = after }
         let e = image.extent
         if quick { onEvent?((["shown \(job.log)", "\(Int(e.width)) x \(Int(e.height)) from \(source.isRaw ? "raw" : "picture")"] + found + warnings.map { "warning: \(job.unnamed($0))" }).joined(separator: " | ")) }
-        return Developed(job: job, frames: stitching ? job.frames : [frame], before: before, full: full, after: after, strip: strip, warnings: warnings + [source.inexact].compactMap(\.self), inexact: source.inexact, isFromRaw: source.isRaw, choices: choices, trail: trail)
+        return Developed(job: job, frames: stitching ? job.frames : [frame], before: before, full: full, after: after, strip: strip, warnings: warnings + [source.inexact].compactMap(\.self), idle: idle, missed: missed, inexact: source.inexact, isFromRaw: source.isRaw, choices: choices, trail: trail)
     }
     private static func count(_ faces: [Scene.Face]) -> String {
         guard let near = faces.map({ max($0.box.width, $0.box.height) }).max() else { return "no faces" }
         return "\(faces.count) face\(faces.count == 1 ? "" : "s"), the nearest fills \(Int(near * 100))%"
     }
     /// What a picture turned out to be made from.
-    private struct Source { var isRaw = false, inexact: String? }
+    private struct Source {
+        var isRaw = false, inexact: String?, missing: Set<Tweak.Part> = [], missed: [String] = []
+        mutating func lacks(_ scene: Scene) { missing.formUnion(scene.missing); missed += scene.warnings }
+    }
 
     /// Joins the note's photos, and gives the join its film look. A look starts from the raws when every photo has one.
     private func stitch(_ job: Job, _ fitting: Double?, _ warnings: inout [String], _ source: inout Source) async throws -> CIImage {
@@ -428,7 +436,7 @@ public struct Darkroom: Sendable {
             kind = .picture; joined = try await self.joined(job, .picture, fitting)
         }
         warnings += joined.warnings; source.isRaw = kind != .picture
-        let scene = await Scene.look(at: joined.image, for: job.tweaks, context: context); warnings += scene.warnings
+        let scene = await Scene.look(at: joined.image, for: job.tweaks, context: context); source.lacks(scene)
         guard let film = job.film else { return try Tuning.apply(job.tweaks, to: joined.image, isLight: false, scene: scene) }
         let tweaks = Self.before(job)
         // The look is drawn once, in strips, into a file on disk. Six 33 MP photos took 4 GB otherwise, and iOS stops an app for that.

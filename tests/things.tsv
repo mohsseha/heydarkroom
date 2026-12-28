@@ -1,0 +1,32 @@
+# Said without showing the photo, with Gemini: a thing nobody can find without looking has to be seen first. Anything else is done as before, without asking.
+Crop in titan the barn, nothing else.	has to see the .*barn
+Get clothes sir on the cabin	has to see the .*cabin
+crop in on the little house	has to see the .*house
+get closer to the dog	has to see the dog
+make it a square around the red boat	has to see the .*boat
+zoom in on the flowers and warm it up	has to see the flowers
+center it on the lamp, four by five	has to see the lamp
+XPan with the lighthouse in it	has to see the lighthouse
+focus on the thing on the left	has to see
+cut out everything but the car	has to see the car
+tight on the coffee cup, black and white	has to see the .*cup
+zoom into the photo and make the colors a lot stronger	^Closer \d+;Stronger colors 70
+zoom in on it	has to see|^Closer \d+
+zoom in a bit	^Closer 15
+tighter crop please	^Closer \d+
+get in tight on her face	^Closer on the face
+closer on the two of them	^Closer on the face
+focus on the old man	^Closer on the face
+closer on his eyes	^Closer on the eyes
+square, keep the sky	Square;keepTop
+XPan, keep the people in it	XPan;face
+crop it four by five	4 × 5
+crop to the middle	.;?;?
+the red car is too loud	Paler reds|Darker reds|Paler
+make the house brighter	?;?
+the trees are too dark	Brighter (greens|ground|shadows);?
+get rid of that car	cannot
+square crop but don't cut off the beach at the bottom	Square;keepBottom
+get the man on the left bigger	^Closer on the (face|eyes)|has to see
+zoom in on the lady	^Closer on the face
+crop closer to the building in the back	has to see the .*building

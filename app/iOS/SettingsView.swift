@@ -16,7 +16,7 @@ struct SettingsView: View {
             List {
                 Section {
                     ForEach(Listener.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: listener == choice) { listener = choice } }
-                } header: { Text("When you say what to do") } footer: { Text("Gemini understands more. “Say it” sends only your words. “Show it” sends the photo on screen too: small, without its name, date or place. Without a signal, the phone does “Say it” by itself.") }
+                } header: { Text("When you say what to do") } footer: { Text("Gemini understands more. “Say it” sends only your words. “Say it + photo” and “Show it” send the photo on screen too: small, without its name, date or place. Without a signal, the phone does “Say it” by itself.") }
                 if listener == .gemini { KeySection(company: .gemini, model: backup.company == .gemini ? backup : .geminiLight) }
                 Section {
                     ForEach(Backup.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: backup == choice) { backup = choice } }

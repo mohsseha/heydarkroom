@@ -301,29 +301,36 @@ final class DarkroomModel {
     func picture(of frames: [Frame], _ steps: [Step] = []) -> Picture {
         Picture(Job(id: "app|\(UUID().uuidString)", frames: frames.sorted { $0.capturedAt < $1.capturedAt }, steps: steps))
     }
-    /// You said or typed what to do. It goes on top of what's there, and Undo takes it back. Returns why not, when it can't.
-    /// `showing`: you tapped "Show it", so Gemini gets the picture along with your words. Nothing else in the app sends one.
-    func tell(_ picture: Picture, _ said: [String], showing: Bool = false) async -> String? {
-        let before = picture.job.log
+    /// You said or typed what to do. It goes on top of what's there, and Undo takes it back. The picture says why not, when it can't.
+    /// `showing`: you tapped "Say it + photo" or "Show it", so Gemini gets the picture along with your words. Nothing else in the app sends one.
+    /// `again`: the same request as before, that was only half done. The new answer takes the place of that half, once it's there.
+    func tell(_ picture: Picture, _ said: [String], showing: Bool = false, again: Picture.Request? = nil) async {
+        var before = picture.job, reply: Picture.Reply?; let half = again.flatMap { $0.before == picture.job ? nil : $0 }
         do {
-            let trouble = try await carryOut(said, on: picture, showing: showing)
-            room.onEvent?("was \(before), now \(picture.job.log)" + (trouble.map { " | told you: \($0)" } ?? "")); return trouble
-        } catch { room.onEvent?("nothing changed: \(before)"); return error.localizedDescription }          // the kind of trouble is in the log already
+            let key = Keychain.key(for: .gemini), glance = showing ? try await glance(at: picture, since: half?.before) : nil
+            let wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? key : nil, showing: glance, debug: UserDefaults.standard.bool(forKey: Listener.debugs) ? key ?? "" : nil)
+            if showing { try Task.checkCancellation() }          // you left the photo meanwhile
+            before = half?.before ?? picture.job; reply = carryOut(wishes, on: picture, isAgain: half != nil)          // you may have tapped something while it was thinking
+        } catch {
+            room.onEvent?("nothing changed: \(before.log)")          // the kind of trouble is in the log already
+            if Task.isCancelled { return }; before = half?.before ?? picture.job; reply = .init(text: error.localizedDescription, needsPhoto: showing)          // no signal, say: one tap tries again
+        }
+        picture.request = .init(said: said, wasShown: showing, before: before); picture.reply = reply
+        room.onEvent?("was \(before.log), now \(picture.job.log)" + (reply.map { " | told you: \($0.text)" } ?? ""))
     }
-    private func carryOut(_ said: [String], on picture: Picture, showing: Bool) async throws -> String? {
-        let wishes: [Wish], limit = "I can't do that. I can change light, contrast, warmth and color, straighten, turn, crop, and put a film on."
-        let key = Keychain.key(for: .gemini), glance = showing ? try await glance(at: picture) : nil
-        wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? key : nil, showing: glance, debug: UserDefaults.standard.bool(forKey: Listener.debugs) ? key ?? "" : nil)
-        if showing { try Task.checkCancellation() }          // you left the photo meanwhile
+    private func carryOut(_ wishes: [Wish], on picture: Picture, isAgain: Bool) -> Picture.Reply? {
+        let limit = Picture.Reply(text: "I can't do that. I can change light, contrast, warmth and color, straighten, turn, crop, and put a film on.")
         let steps = wishes.compactMap { if case .step(let step) = $0 { step } else { nil } }, isOne = steps.contains(.stitch) || steps.contains(.pickEyes)
-        if wishes.isEmpty { return "I didn't catch that." }
+        if wishes.isEmpty { return .init(text: "I didn't catch that.") }
         if wishes.allSatisfy({ $0 == .cannot }) { return limit }
-        if picture.frames.count < 2, isOne { return "That needs at least two photos." }
-        if picture.frames.count > Stitcher.most, steps.contains(.stitch) { return "I can join up to \(Stitcher.most) photos, not \(picture.frames.count)." }
-        if picture.isSeparate, !isOne, !wishes.contains(.undo) { return "Join them first, or open one of them." }
-        if case .look(let film)? = steps.last(where: { if case .look = $0 { true } else { false } }), !films.contains(film) { return "Import Fuji's colours first to use \(film.title)." }
+        if picture.frames.count < 2, isOne { return .init(text: "That needs at least two photos.") }
+        if picture.frames.count > Stitcher.most, steps.contains(.stitch) { return .init(text: "I can join up to \(Stitcher.most) photos, not \(picture.frames.count).") }
+        if picture.isSeparate, !isOne, !wishes.contains(.undo) { return .init(text: "Join them first, or open one of them.") }
+        for case .see(let thing) in wishes { return .init(text: "Gemini can't see the \(thing == "subject" ? "photo" : thing).", needsPhoto: true) }
+        if case .look(let film)? = steps.last(where: { if case .look = $0 { true } else { false } }), !films.contains(film) { return .init(text: "Import Fuji's colours first to use \(film.title).") }
+        if isAgain { picture.undo() }
         picture.take(wishes)
-        return wishes.contains(.cannot) ? "I did what I could. Part of that I can't do." : nil
+        return wishes.contains(.cannot) ? .init(text: "I did what I could. Part of that I can't do.") : nil
     }
     /// You closed it without saving. The photos stay as they are.
     func abandon(_ picture: Picture) {

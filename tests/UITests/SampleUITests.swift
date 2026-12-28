@@ -177,10 +177,39 @@ import XCTest
         show.tap(); see(field); see(text("Gemini sees this photo")); XCTAssert(shown.exists); keep("show it"); app.alerts.buttons["Cancel"].tap(); XCTAssert(shown.waitForNonExistence(timeout: 5), "not shown after all")
         let photo = app.descendants(matching: .any)["picture"].firstMatch; photo.doubleTap(); waitFor("zoomed in", photo, "value != 'Fit'", 10)
         show.tap(); see(field); XCTAssertEqual(photo.value as? String, "Fit", "you see all of what it sees"); app.buttons["Do it"].tap(); XCTAssert(shown.waitForNonExistence(timeout: 5), "said nothing, so nothing is shown"); keep("said nothing")
-        app.buttons["Wide (XPan)"].tap(); see(app.otherElements["Panorama strip"], 40); waitFor("ready again", show, "isEnabled == true"); see(app.buttons["Undo"]); keep("all four buttons"); XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); keep("all four, sideways"); XCUIDevice.shared.orientation = .portrait; sleep(1)
+        app.buttons["Wide (XPan)"].tap(); see(app.otherElements["Panorama strip"], 40); waitFor("ready again", show, "isEnabled == true"); see(app.buttons["Undo"]); keep("an edit, two buttons"); XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); keep("two buttons, sideways"); XCUIDevice.shared.orientation = .portrait; sleep(1)
         show.tap(); see(field); field.typeText("focus on the two people"); app.buttons["Do it"].tap(); see(app.descendants(matching: .any)["problem"], 45); XCTAssert(shown.waitForNonExistence(timeout: 5)); keep("said why not")
-        XCTAssertEqual(summary, "XPan", "nobody guessed instead")
+        XCTAssertEqual(summary, "XPan", "nobody guessed instead"); XCTAssert(app.buttons["show it"].exists, "one tap tries again")
         app.buttons["Cancel"].tap(); see(app.buttons["Select"])
+    }
+    /// It can't be done without seeing the photo: then it isn't in the edit, it's said once, and one tap shows the photo with the same words.
+    func testShowItAfterAll() {
+        let problem = app.descendants(matching: .any).matching(identifier: "problem"), again = app.buttons["show it"], shown = app.descendants(matching: .any)["shown"], field = app.textFields.firstMatch
+        func say(_ words: String) { app.buttons["say"].tap(); see(field); field.typeText(words); app.buttons["Do it"].tap() }
+        open("Coast 4"); waitFor("ready to show", app.buttons["show"], "isEnabled == true"); say("zoom in on her face"); see(again, 60); keep("no face, so show it?")
+        XCTAssertEqual(problem.count, 1); XCTAssert(problem.firstMatch.label.contains("zoom in on her face") && problem.firstMatch.label.contains("Couldn't find a face"), problem.firstMatch.label)
+        XCTAssertEqual(summary, "As shot", "what wasn't done isn't listed"); XCTAssertFalse(app.buttons["Undo"].exists, "nothing to undo"); XCTAssertFalse(app.buttons["Show original"].exists); see(app.buttons["Close"])
+        again.tap(); waitFor("an answer", problem.firstMatch, "label CONTAINS 'key'", 45); XCTAssert(shown.waitForNonExistence(timeout: 5)); XCTAssertEqual(problem.count, 1); XCTAssert(problem.firstMatch.label.contains("zoom in on her face"), "the same words, not said again"); XCTAssertEqual(summary, "As shot"); keep("showed it, wrong key")
+        app.buttons["Vivid"].tap(); waitFor("the film", app.staticTexts["summary"], "label == 'Velvia'"); XCTAssertFalse(again.exists, "you went on, so that's over"); XCTAssertEqual(problem.count, 0)
+        // Half of it worked: that half stays, and can be undone.
+        say("zoom in on her face and make it square"); waitFor("the half that worked", app.staticTexts["summary"], "label == 'Square · Velvia'", 60); see(again, 30); keep("half of it")
+        // You move the crop first, to leave something out. It stays where you put it.
+        let strip = app.otherElements["Crop"]; see(strip); let middle = strip.value as? String; strip.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: strip.coordinate(withNormalizedOffset: .init(dx: 0.8, dy: 0.5))); sleep(1); let moved = strip.value as? String; XCTAssertNotEqual(moved, middle); XCTAssert(again.exists, "moving it isn't going on to something else")
+        again.tap(); waitFor("an answer", problem.firstMatch, "label CONTAINS 'key'", 45); waitFor("that half is still there", app.staticTexts["summary"], "label == 'Square · Velvia'", 10); see(strip); XCTAssertEqual(strip.value as? String, moved); XCTAssert(again.exists); app.buttons["Undo"].tap(); waitFor("undone", app.staticTexts["summary"], "label == 'Velvia'", 5); XCTAssertFalse(again.exists)
+    }
+}
+/// "Closer" that finds nothing takes nothing away: not where you put the crop, nor how close you were.
+@MainActor final class NothingLostUITests: AppCase {
+    func testACloserThatFindsNothing() {
+        let line = app.staticTexts["summary"], problem = app.descendants(matching: .any)["problem"], field = app.textFields.firstMatch, strip = app.otherElements["Panorama strip"]
+        func say(_ words: String) { app.buttons["say"].tap(); see(field); field.typeText(words); app.buttons["Do it"].tap() }
+        open("Coast 4"); app.buttons["Wide (XPan)"].tap(); waitFor("XPan", line, "label == 'XPan'"); see(strip, 60); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); let first = strip.value as? String
+        strip.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: strip.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.9))); sleep(1); let moved = strip.value as? String; XCTAssertNotEqual(moved, first)
+        say("zoom in on her face"); see(problem, 60); XCTAssert(problem.label.contains("Couldn't find a face"), problem.label); waitFor("still there", strip, "value == '\(moved ?? "")'", 5); XCTAssertEqual(summary, "XPan"); keep("the crop stayed")
+        say("zoom in on her face and make it black and white"); waitFor("the half that worked", line, "label == 'XPan · Acros'", 60); see(problem, 30); waitFor("still there, too", strip, "value == '\(moved ?? "")'", 5)
+        app.buttons["Undo"].tap(); waitFor("one step back", line, "label == 'XPan'", 5); XCTAssertEqual(strip.value as? String, moved)
+        app.buttons["Full photo"].tap(); waitFor("whole", line, "label == 'As shot'", 5); say("zoom in a bit"); waitFor("closer", line, "label BEGINSWITH 'Closer'", 60); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); let closer = summary
+        say("zoom in on her face"); see(problem, 60); XCTAssert(problem.label.contains("Couldn't find a face"), problem.label); XCTAssertEqual(summary, closer); keep("just as close as before")
     }
 }
 /// By voice: the frame is there from the first word until the answer, and not a moment longer.
@@ -208,9 +237,19 @@ import XCTest
         open("Cole"); ask("focus on the two people"); XCTAssert(summary.hasPrefix("Closer on the"), summary); keep("the two people"); app.buttons["Wide (XPan)"].tap(); see(app.otherElements["Panorama strip"], 40); keep("a strip of them"); ask("make it moody"); XCTAssert(summary.contains("Closer on the") && summary.contains("XPan"), summary); keep("moody")
         app.buttons["Undo"].tap(); app.buttons["Undo"].tap(); app.buttons["Undo"].tap(); XCTAssertEqual(summary, "As shot")
     }
+    /// Said without the photo, about a thing in it. One tap, and it's done with the same words.
+    func testOneTapShowsIt() {
+        let problem = app.descendants(matching: .any)["problem"], again = app.buttons["show it"], field = app.textFields.firstMatch, line = app.staticTexts["summary"]
+        open("Cole"); for (words, done) in [("Crop in titan the waterfall, nothing else.", "label == 'Closer on the waterfall'"), ("zoom in on the waterfall and warm it up", "label CONTAINS 'Closer on the waterfall' AND label CONTAINS 'Warmer'")] {
+            waitFor("ready", app.buttons["show"], "isEnabled == true"); app.buttons["say"].tap(); see(field); field.typeText(words); app.buttons["Do it"].tap(); see(again, 30); XCTAssert(problem.label.contains("Gemini can't see the waterfall"), problem.label); XCTAssertEqual(summary, "As shot"); XCTAssertFalse(app.buttons["Undo"].exists); keep("can't see it")
+            again.tap(); waitFor("done with the same words", line, done, 40); XCTAssertFalse(problem.exists); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); sleep(1); keep("one tap later"); app.buttons["Undo"].tap(); waitFor("one step back", line, "label == 'As shot'", 5)
+        }
+        // The phone looked for a face and there was none, but the film worked. Seen, it's all done afresh: one step, not two.
+        waitFor("ready", app.buttons["show"], "isEnabled == true"); app.buttons["say"].tap(); see(field); field.typeText("get in tight on their faces and make it black and white"); app.buttons["Do it"].tap(); see(again, 30); XCTAssert(problem.label.contains("Couldn't find a face"), problem.label); XCTAssertEqual(summary, "Acros")
+        again.tap(); waitFor("all of it", line, "label CONTAINS 'Closer on the' AND label CONTAINS 'Acros'", 40); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); sleep(1); keep("the whole request"); app.buttons["Undo"].tap(); waitFor("one step back", line, "label == 'As shot'", 5); XCTAssertFalse(app.buttons["Undo"].exists)
+    }
 }
 
-/// Text at one of the largest sizes.
 /// The microphone's side of it. The simulator only pretends to listen: the words come from here.
 @MainActor final class ListeningUITests: AppCase {
     override var arguments: [String] { super.arguments + ["-hear", "make the sky darker and make it square"] }
@@ -223,6 +262,15 @@ import XCTest
         app.buttons["say"].tap(); see(listening); app.buttons["Cancel"].tap(); see(app.buttons["Select"])
     }
 }
+/// You tapped, and said nothing.
+@MainActor final class SilenceUITests: AppCase {
+    override var arguments: [String] { super.arguments + ["-hear", ""] }
+    func testSayingNothing() {
+        open("Coast 4"); app.buttons["say"].tap(); let done = app.buttons["Done talking"]; see(done); done.tap(); let problem = app.descendants(matching: .any)["problem"]; see(problem, 5); XCTAssertEqual(problem.label, "I didn't hear anything."); keep("said nothing at all"); XCTAssertEqual(summary, "As shot")
+        app.buttons["say"].tap(); see(done); XCTAssertFalse(problem.exists, "gone while it listens"); app.buttons["Close"].tap(); see(app.buttons["Select"])
+    }
+}
+/// Text at one of the largest sizes.
 @MainActor final class BigTextUITests: AppCase {
     override var arguments: [String] { super.arguments + ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"] }
     func testStillWorks() {

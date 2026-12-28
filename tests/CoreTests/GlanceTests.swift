@@ -87,7 +87,7 @@ import Vision
         let room = room(dir), frame = try photo(dir), glance = try await room.glance(at: frame.heif!), gemini = GeminiReader(model: "m", key: "k")
         func sent(_ glance: Glance?) throws -> (kinds: [String], text: String) { let data = try #require(try gemini.editRequest(["square"], showing: glance).httpBody), body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
             #expect(body["store"] as? Bool == false); return ((body["input"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String }, String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)) }
-        let blind = try sent(nil), seeing = try sent(glance); #expect(blind.kinds == ["text"] && seeing.kinds == ["image", "text"]); #expect(!blind.text.contains("box_2d") && !blind.text.contains("YOU SEE") && seeing.text.contains("box_2d")); #expect(!seeing.text.contains("secret"))
+        let blind = try sent(nil), seeing = try sent(glance); #expect(blind.kinds == ["text"] && seeing.kinds == ["image", "text"]); #expect(!blind.text.contains("box_2d") && !blind.text.contains("YOU SEE") && blind.text.contains("YOU DON'T SEE") && seeing.text.contains("box_2d") && !seeing.text.contains("YOU DON'T SEE")); #expect(!seeing.text.contains("secret"))
         #expect(try await room.wishes(["square"]) == [.step(.crop(.square))]); await #expect(throws: ReaderTrouble.badKey("Gemini")) { try await room.wishes(["square"], showing: glance) }
     }
     /// You left the photo before it went out: then it doesn't.
@@ -105,9 +105,18 @@ import Vision
         let girl = #","box_2d":[200,200,500,400],"name":"The girl in red""#; func isGirl(_ spot: Spot) -> Bool { spot.name == "girl" && abs(spot.x - 0.2) < 0.001 && abs(spot.y - 0.5) < 0.001 && abs(spot.width - 0.2) < 0.001 && abs(spot.height - 0.3) < 0.001 }
         // Pointed at once, for both. A box on another tool means nothing, and a broken one is left out.
         for tools in [line("closer", girl) + "," + line("keep"), line("closer") + "," + line("keep", girl)] { let got = try answer(tools); #expect(got.count == 2); if case .step(.closeOn(let a, 70)) = got[0], case .hold(let b) = got[1] { #expect(isGirl(a) && isGirl(b)) } else { Issue.record("\(got)") } }
-        #expect(try answer(line("darker", girl)) == [.step(.tune(Tweak(.light, .everything, -70)))])
+        for (said, name) in [("The girl in red", "girl"), ("their faces", "faces"), ("Her", "subject"), ("little red boat near the pier", "little red boat"), ("", ""), (" ", "")] { #expect(Spot.name(said, or: "subject") == name, "\(said)") }
+        // With a shape it means: that shape, with her in it.
+        for (tools, count) in [(line("xpan", girl), 2), (line("closer", girl) + "," + line("xpan"), 3), (line("xpan", girl) + "," + line("keep"), 2)] { let got = try answer(tools); #expect(got.count == count && got.contains(.step(.xpan)) && got.contains { if case .hold(let spot) = $0 { isGirl(spot) } else { false } }, "\(got)") }
+        #expect(try answer(line("xpan")) == [.step(.xpan)]); #expect(try answer(line("darker", girl)) == [.step(.tune(Tweak(.light, .everything, -70)))])
         for broken in ["[]", "[1,2]", "[500,200,200,400]", "[0,0,2000,400]"] { #expect(try answer(line("closer", #","box_2d":\#(broken),"name":"x""#)) == [.step(.closer(.everything, 70))], "\(broken)") }
-        #expect(try GeminiReader.wishes(from: #"{"tools":[\#(line("closer", girl))]}"#) == [.step(.closer(.everything, 70))], "it never saw the picture, so it can't point")
+        // It never saw the picture: then it can't point, only say what it would have to see. All or nothing, or half of it would be done twice.
+        func blind(_ tools: String) throws -> [Wish] { try GeminiReader.wishes(from: #"{"tools":[\#(tools)]}"#) }
+        let house = #","name":"The little house on the left""#
+        for tools in [line("closer", house), line("warmer") + "," + line("closer", house), line("square") + "," + line("keep", house), line("square", house), line("closer", girl).replacing("girl in red", with: "little house")] { #expect(try blind(tools) == [.see("little house")], "\(tools)") }
+        #expect(try blind(line("closer", #","name":"it""#)) == [.see("subject")], "no guess at what it is"); #expect(try blind(line("closer", #","name":"""#)) == [.step(.closer(.everything, 70))]); #expect(try blind(line("darker", house)) == [.step(.tune(Tweak(.light, .everything, -70)))])
+        #expect(try blind(line("closer", house).replacing("everything", with: "people")) == [.step(.closer(.face, 70))], "people the phone finds by itself"); #expect(try answer(line("closer", house)) == [.step(.closer(.everything, 70))], "it saw the picture, so there's nothing to ask for")
+        var same = Job(id: "s", frames: [frame], steps: [.xpan]); same.take([.see("house")]); #expect(same.steps == [.xpan])
         // Closer still stays on her. Another thing takes her place. The whole photo is the whole photo.
         var job = Job(id: "w", frames: [frame], steps: [.xpan]); job.take([.step(.closeOn(it, 35)), .hold(it)]); #expect(job.steps == [.closeOn(it, 35), .xpan] && job.held == it && job.log.contains("Closer on the girl 35"))
         job.take([.step(.closer(.everything, 15))]); #expect(job.steps == [.closeOn(it, 50), .xpan]); job.take([.keep(.keepTop)]); #expect(job.held == nil); job.take([.hold(it)]); #expect(job.placement == .automatic)

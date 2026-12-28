@@ -137,6 +137,10 @@ public enum Step: Hashable, Codable, Sendable {
     var fileName: String { switch self { case .tune: "Tuned"; case .closer, .closeOn: "Closer"; case .crop(let shape): shape == .square ? "Square" : "Crop"; default: title.filter { $0.isLetter || $0.isNumber } } }
     /// Moves things in the photo before it's cropped to a shape.
     var isMove: Bool { switch self { case .straighten, .levelEyes, .turn, .mirror, .closer, .closeOn: true; default: false } }
+    /// Level by what's in the photo, or turned by hand.
+    public var isLeveling: Bool { self == .straighten || self == .levelEyes }
+    public var isTurning: Bool { if case .turn = self { true } else { isLeveling } }
+    public var isCloser: Bool { switch self { case .closer, .closeOn: true; default: false } }
     /// Changes the photo in a way its file name doesn't tell.
     public var hasDetails: Bool { switch self { case .tune: true; default: isMove } }
     /// The work always happens in this order, whatever order it was said in.

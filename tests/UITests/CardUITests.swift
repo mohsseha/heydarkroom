@@ -296,6 +296,22 @@ import XCTest
     }
 }
 
+/// The fullest the screen gets: a raw and a JPG to choose from, a shape you asked for, and both buttons to talk to Gemini. Only words are sent here, never the photo.
+@MainActor final class PairAndGeminiUITests: AppCase {
+    override var arguments: [String] { ["-listener", "gemini"] }
+    override func setUp() async throws { try XCTSkipIf(ProcessInfo.processInfo.environment["PAIRS"] == nil, "Set TEST_RUNNER_PAIRS."); app.launchEnvironment["GEMINI_KEY"] = "made-up-key"; try await super.setUp() }
+    override func tearDown() async throws { app.launchEnvironment["GEMINI_KEY"] = ""; app.launch(); app.terminate() }
+    func testEverythingFits() {
+        func say(_ words: String) { app.buttons["say"].tap(); let field = app.textFields.firstMatch; see(field); field.typeText(words); app.buttons["Do it"].tap() }
+        let pair = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'photo-' AND value CONTAINS 'RAW + JPG'")).firstMatch, again = app.buttons["show it"], line = app.staticTexts["summary"]
+        see(app.buttons["Select"], 60); see(pair, 15, "no pair in Photos"); pair.tap(); waitFor("ready to show", app.buttons["show"], "isEnabled == true"); XCTAssertEqual(summary, "As shot"); keep("a pair, untouched")
+        say("zoom in on her face"); see(again, 60); XCTAssertEqual(summary, "As shot"); XCTAssertFalse(app.buttons["Undo"].exists); keep("a pair, asks to see it")
+        say("square"); waitFor("square", line, "label == 'Square'"); XCTAssertFalse(again.exists); say("zoom in on her face"); see(again, 60); XCTAssertEqual(summary, "Square"); keep("a pair, everything at once")
+        func fits(_ how: String) { for name in ["Undo", "Show original", "Full photo", "Wide (XPan)", "Square", "from-picture", "from-raw", "say", "show", "show it"] { let one = app.buttons[name]; XCTAssert(one.exists && one.frame.width > 30 && app.windows.firstMatch.frame.contains(one.frame), "\(name), \(how)") } }
+        fits("upright"); XCTAssert(button("Save to Photos").isHittable); XCUIDevice.shared.orientation = .landscapeLeft; sleep(2); keep("a pair, everything, sideways"); XCUIDevice.shared.orientation = .portrait; sleep(1)
+        app.buttons["Cancel"].firstMatch.tap(); see(app.buttons["Select"])
+    }
+}
 /// A raw that's still in iCloud. TEST_RUNNER_PAIRS is only there to say the pairs were added before.
 @MainActor final class SlowRawUITests: AppCase {
     override var arguments: [String] { ["-slowRaws", "25"] }

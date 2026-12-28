@@ -1,7 +1,7 @@
 import Foundation
 import FoundationModels
 
-// "Straighten it, make the sky darker and make it square": works out which tools that takes. Only the words are read, unless you tap "Show it".
+// "Straighten it, make the sky darker and make it square": works out which tools that takes. Only the words are read, unless you tap "Say it + photo" or "Show it".
 
 /// Who works it out. Apple's model is on the phone and free. Gemini understands more. It gets your words, and the picture only when you show it.
 public enum Listener: String, CaseIterable, Sendable { case apple, gemini }
@@ -26,7 +26,7 @@ enum EditQuestion {
     static let degreesMeaning = "The number of degrees they say. 90 for a quarter turn or on its side, 180 for upside down. 0 when they give no number"
 
     /// Tells one wording of the instructions from another in the log.
-    static let tag = String(Darkroom.seed(instructions + sight("")), radix: 36).suffix(3)
+    static let tag = String(Darkroom.seed(instructions + blind + sight("")), radix: 36).suffix(3)
     static let instructions = """
         You are a master darkroom printer. A photographer looks at one photo and says what they want. You do it with a few general tools, and you decide how to combine them. Speech recognition may have misheard a word: go by the sound and the sense ("straiten" is straighten, "expand" or "X pan" is xpan, "valve ya" is velvia).
 
@@ -67,29 +67,43 @@ enum EditQuestion {
         "get rid of that car" -> cannot
         "no, go back one" -> undo
         """
+    /// Added for Gemini when it only gets your words. Guessing at a thing it can't see helps nobody.
+    static let blind = """
+
+
+        YOU DON'T SEE THE PHOTO
+        You only get their words. The app itself can find people, faces, eyes, the sky, and the ground (a beach, grass, water, the floor). Anyone they mention is people, however they describe them: "focus on the boy in blue" is closer, part people, name empty. But closer and keep may be about something else in the photo: a house, a dog, the red boat, the thing on the left. Nobody can find that without looking, so say what it is in name, in one to three words, and put no face, people or middle in its place. Speech recognition may have garbled the rest: "a tight crop on the car alone" is closer, with name "car".
+        This is only about closer and keep. Light and color work as above, complaints too: "it looks yellow" is cooler, "it looks blue" is warmer.
+        name is empty with every other tool, and when they mean something the app can find, the middle, the whole photo or picture, or nothing in particular ("zoom in a bit").
+        """
     /// Added when you show it the picture.
     static func sight(_ done: String) -> String { """
 
 
         YOU SEE THE PHOTO
         They are showing you the photo as it is now\(done.isEmpty ? "" : ", after these changes: \(done). What you add comes on top of them"). Look at it first: what is it of, what is the light like, what is wrong with it? Then choose the tools, parts and amounts that suit this photo. That matters most when they leave it to you: "make it artistic", "fix it", "make it pop". Then use two or three tools that work together, with a light hand: aLittle or normal, never aLot.
-        closer and keep can go by anything you see, not only faces. When they mean one person or one thing, point at it: box_2d is its box [ymin, xmin, ymax, xmax] from 0 to 1000, around all of it, and name is what to call it in one to three words, such as "girl" or "red boat". "Focus on her" means closer on her, with her box, and aLot when others are to be left out. "Crop around it" is closer too, and then the shape if they name one.
+        closer and keep can go by anything you see, not only faces. When they mean one person or one thing, point at it: box_2d is its box [ymin, xmin, ymax, xmax] from 0 to 1000, around all of it, and name is what to call it in one to three words, such as "girl" or "red boat". "Focus on her" means closer on her, with her box, and aLot when others are to be left out: "tight", "only" and "alone" all say so. "Crop around it" is closer too, and then the shape if they name one.
         When they ask for a shape, add keep for what the photo is about, with its box.
         When they are clear, do just what they ask, and nothing more.
         """ }
+    static func isShape(_ tool: Tool) -> Bool { Crop(rawValue: tool.rawValue) != nil }
     static func isTurn(_ tool: Tool) -> Bool { tool == .turnRight || tool == .turnLeft }
     /// Two speech engines heard the same words. Where they differ, both are worth knowing.
     static func words(_ said: [String]) -> String { "They said: “\(said.first ?? "")”" + said.dropFirst().map { "\nOr it may have been: “\($0)”" }.joined() }
     /// What speech recognition should be ready for.
     static let vocabulary = NoteParser.vocabulary + ["straighten", "square", "four by five", "sixteen by nine", "make the sky darker", "darker sky", "brighter", "warmer", "cooler", "more contrast", "shadows", "highlights", "eyes level", "her eyes", "the face", "closer", "zoom in", "rotate", "mirror", "background", "undo", "start over", "red filter"]
 
-    /// `spots` are what it pointed at, one for each line, if it saw the picture.
-    static func wishes(_ lines: [Line], degrees: Int, spots: [Spot?] = []) -> [Wish] {
+    /// `spots` are what it pointed at, one for each line, if it saw the picture. `unseen` are the things it would have to see to find.
+    static func wishes(_ lines: [Line], degrees: Int, spots: [Spot?] = [], unseen: [String] = []) -> [Wish] {
+        // People, sky and ground the app finds by itself. For the rest it's all or nothing: half of it would be done twice once the photo is shown.
+        if let thing = zip(lines, unseen).first(where: { ([.closer, .keep].contains($0.tool) || isShape($0.tool)) && [.everything, .background].contains($0.part) && !$1.isEmpty })?.1 { return [.see(thing)] }
         // It sometimes points only once, for "closer" and "keep" together.
         let only = Set(spots.compactMap(\.self)).count == 1 ? spots.compactMap(\.self).first : nil, pointed = lines.enumerated().map { i, line in (line, (spots.indices.contains(i) ? spots[i] : nil) ?? only) }
         // "Sixteen by nine" isn't also the whole photo. And "turn it a bit so it's level" is one wish: how far is measured, not guessed.
-        let isCropped = lines.contains { Crop(rawValue: $0.tool.rawValue) != nil }, isLevel = degrees == 0 && lines.contains { $0.tool == .straighten }
+        let isCropped = lines.contains { isShape($0.tool) }, isLevel = degrees == 0 && lines.contains { $0.tool == .straighten }
         let kept: [Tweak.Part: Placement] = [.sky: .keepTop, .ground: .keepBottom, .face: .face, .people: .face, .eyes: .eyes]
+        // Pointing at something with a shape means: this shape, with that in it.
+        let framed = lines.contains { $0.tool == .keep } ? [] : pointed.compactMap { isShape($0.0.tool) ? $0.1 : nil }.prefix(1).map(Wish.hold)
         return pointed.filter { !(isCropped && $0.0.tool == .fullPhoto) && !(isLevel && isTurn($0.0.tool)) }.map { line, spot in
             let part = Tweak.Part(rawValue: line.part.rawValue)!, amount = switch line.amount { case .aLittle: 15; case .normal: 35; case .aLot: 70 }
             func turn(_ knob: Tweak.Knob, _ way: Int) -> Wish { .step(.tune(Tweak(knob, part, way * amount))) }
@@ -118,7 +132,7 @@ enum EditQuestion {
             case .cannot: .cannot
             default: if let shape = Crop(rawValue: line.tool.rawValue) { .step(.crop(shape)) } else if let film = Film(rawValue: line.tool.rawValue) ?? Mood(rawValue: line.tool.rawValue)?.films[0] { .step(.look(film)) } else { .cannot }
             }
-        }
+        } + framed
     }
 }
 
@@ -174,22 +188,22 @@ extension GeminiReader {
             fields["box_2d"] = ["type": "array", "items": ["type": "integer"], "description": "With closer and keep: the box of the one thing they mean, [ymin, xmin, ymax, xmax], 0 to 1000. Empty with any other tool, or when they mean the whole photo"] as [String: Any]
             fields["name"] = ["type": "string", "description": "What is in the box, in one to three words, or empty"]
             input.insert(["type": "image", "data": glance.jpeg.base64EncodedString(), "mime_type": "image/jpeg"], at: 0)
-        }
-        let line: [String: Any] = ["type": "object", "required": ["tool", "part", "amount", "degrees"] + (glance == nil ? [] : ["box_2d", "name"]), "properties": fields]
-        return try request(system: Q.instructions + (glance.map { Q.sight($0.done) } ?? ""), input: input, schema: ["type": "object", "required": ["tools"], "properties": ["tools": ["type": "array", "items": line]]], within: glance == nil ? 12 : 30)
+        } else { fields["name"] = ["type": "string", "description": "With closer and keep: the thing in the photo they mean, in one to three words, if the app can't find it by itself. Or else empty"] }
+        let line: [String: Any] = ["type": "object", "required": ["tool", "part", "amount", "degrees", "name"] + (glance == nil ? [] : ["box_2d"]), "properties": fields]
+        return try request(system: Q.instructions + (glance.map { Q.sight($0.done) } ?? Q.blind), input: input, schema: ["type": "object", "required": ["tools"], "properties": ["tools": ["type": "array", "items": line]]], within: glance == nil ? 12 : 30)
     }
     func edits(_ said: [String], showing glance: Glance? = nil, answer saidIt: (String) -> Void = { _ in }) async throws -> [Wish] { let json = try await answer(to: editRequest(said, showing: glance)); saidIt(Self.short(json)); return try Self.wishes(from: json, about: glance) }
     /// "straighten eyes normal", or the start of whatever it said instead.
     static func short(_ json: String) -> String {
         guard let all = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], let tools = all["tools"] as? [[String: Any]] else { return "not usable: \(json.prefix(200))" }
-        return tools.map { t in ["tool", "part", "amount"].compactMap { t[$0] as? String }.joined(separator: " ") + ((t["degrees"] as? Int).flatMap { $0 == 0 ? nil : " \($0) degrees" } ?? "") + ((t["box_2d"] as? [Int]).flatMap { $0.isEmpty ? nil : ", pointing at the \(t["name"] as? String ?? "?") \($0)" } ?? "") }.joined(separator: ", ")
+        return tools.map { t in ["tool", "part", "amount"].compactMap { t[$0] as? String }.joined(separator: " ") + ((t["degrees"] as? Int).flatMap { $0 == 0 ? nil : " \($0) degrees" } ?? "") + ((t["box_2d"] as? [Int]).flatMap { $0.isEmpty ? nil : ", pointing at the \(t["name"] as? String ?? "?") \($0)" } ?? (t["name"] as? String).flatMap { $0.isEmpty ? nil : ", if it could see the \($0)" } ?? "") }.joined(separator: ", ")
     }
     static func wishes(from json: String, about glance: Glance? = nil) throws -> [Wish] {
         struct Answer: Decodable { struct Turn: Decodable { var degrees: Int?, box_2d: [Double]?, name: String? }; var tools: [EditQuestion.Line], turns: [Turn]; enum Key: CodingKey { case tools }
             init(from decoder: any Decoder) throws { let c = try decoder.container(keyedBy: Key.self); tools = try c.decode([EditQuestion.Line].self, forKey: .tools); turns = try c.decode([Turn].self, forKey: .tools) } }
         guard let a = try? JSONDecoder().decode(Answer.self, from: Data(json.utf8)), a.tools.count <= 12 else { throw ReaderTrouble.noAnswer("Gemini") }
         let degrees = zip(a.tools, a.turns).first { EditQuestion.isTurn($0.0.tool) }?.1.degrees ?? 0
-        return EditQuestion.wishes(a.tools, degrees: min(max(degrees, -180), 180), spots: a.turns.map { turn in turn.box_2d.flatMap { glance?.spot($0, turn.name ?? "") } })
+        return EditQuestion.wishes(a.tools, degrees: min(max(degrees, -180), 180), spots: a.turns.map { turn in turn.box_2d.flatMap { glance?.spot($0, turn.name ?? "") } }, unseen: glance == nil ? a.turns.map { Spot.name($0.name ?? "", or: "subject") } : [])
     }
 }
 
@@ -197,7 +211,7 @@ extension Darkroom {
     /// What you want done to the picture on screen. Gemini only when you chose it, and then the phone still helps out when there's no signal.
     /// `versions` are what you typed, or what each speech engine heard.
     /// `debug` is a Gemini key, or empty: then the one you didn't pick is asked as well, only for the log, to see which did better.
-    /// `glance` is the picture, when you tapped "Show it". Then only Gemini will do: nobody else sees it, and nobody guesses instead.
+    /// `glance` is the picture, when you tapped "Say it + photo" or "Show it". Then only Gemini will do: nobody else sees it, and nobody guesses instead.
     public func wishes(_ versions: [String], gemini key: String? = nil, showing glance: Glance? = nil, by model: String = "gemini-3.5-flash-lite", debug spare: String? = nil) async throws -> [Wish] {
         var said: [String] = []; for one in versions.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }) where !one.isEmpty && !said.contains(one) { said.append(one) }
         guard let longest = said.map({ NoteParser.tokens($0).count }).max() else { return [] }

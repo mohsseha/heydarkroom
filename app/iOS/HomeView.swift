@@ -53,7 +53,7 @@ struct HomeView: View {
         case "photo", "stitch":
             guard let last = model.photos.first else { return }
             let picture = screen == "photo" ? model.picture(of: [last]) : model.picture(of: Array(model.photos.suffix(4)), [.stitch])
-            if let words = UserDefaults.standard.string(forKey: "edit") { Task { _ = await model.tell(picture, [words]) } }
+            if let words = UserDefaults.standard.string(forKey: "edit") { Task { await model.tell(picture, [words]) } }
             editing = Editing(pictures: [picture])
         case "review": editing = Editing(pictures: model.asked)
         case "summary":

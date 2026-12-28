@@ -9,6 +9,8 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
     /// White where the sky or the people are. They're small, and are fitted to the picture they're used on.
     var sky: CIImage?, people: CIImage?, face: CIImage?, eyes: CIImage?
     var warnings: [String] = []
+    /// Looked for, and not in the photo.
+    var missing: Set<Tweak.Part> = []
     static let size = 1600.0
 
     static func look(at picture: CIImage, for tweaks: [Tweak], context: CIContext) async -> Scene {
@@ -17,16 +19,16 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
         let small = PhotoFile.shrink(picture, to: size); guard let cg = context.createCGImage(small, from: small.extent.integral) else { return scene }
         if parts.contains(.sky) || parts.contains(.ground) {
             scene.sky = try? await findSky(cg, small, context)
-            if scene.sky == nil { scene.warnings.append("Couldn't find a sky, so that part is unchanged.") }
+            if scene.sky == nil { scene.warnings.append("Couldn't find a sky."); scene.missing.formUnion([.sky, .ground]) }
         }
         if parts.contains(.people) || parts.contains(.background) {
             var request = FaceModels.onCPU(GeneratePersonSegmentationRequest()); request.qualityLevel = .accurate
             if let mask = try? await request.perform(on: cg), let image = try? mask.cgImage, share(of: image) > 0.002 { scene.people = CIImage(cgImage: image, options: [.colorSpace: NSNull()]) }
-            else { scene.warnings.append("Couldn't find anyone, so that part is unchanged.") }
+            else { scene.warnings.append("Couldn't find anyone."); scene.missing.formUnion([.people, .background]) }
         }
         if parts.contains(.face) || parts.contains(.eyes) {
             let faces = await faces(in: cg), e = small.extent, w = e.width, h = e.height
-            if faces.isEmpty { scene.warnings.append("Couldn't find a face, so that part is unchanged.") } else {
+            if faces.isEmpty { scene.warnings.append("Couldn't find a face."); scene.missing.formUnion([.face, .eyes]) } else {
                 scene.face = spots(faces.map { (CGPoint(x: $0.box.midX * w, y: ($0.box.midY + 0.05 * $0.box.height) * h), CGSize(width: $0.box.width * w * 1.15, height: $0.box.height * h * 1.35), 0) }, on: e)
                 scene.eyes = spots(faces.flatMap { face in [face.left, face.right].map { eye in
                     let line = CGPoint(x: (face.right.x - face.left.x) * w, y: (face.right.y - face.left.y) * h), apart = hypot(line.x, line.y)

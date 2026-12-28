@@ -150,7 +150,7 @@ import Testing
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let wall = CIImage(color: CIColor(red: 0.9, green: 0.9, blue: 0.92)).cropped(to: CGRect(x: 0, y: 0, width: 900, height: 600)), file = dir.appending(path: "wall.jpg"); try context.writeJPEGRepresentation(of: wall, to: file, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
         let made = try await room(dir).develop(Job(id: "w", frames: [Frame(id: "wall", jpeg: file, capturedAt: .now)], steps: [.straighten, .tune(Tweak(.light, .sky, -70)), .tune(Tweak(.light, .people, 35))]), quick: true)
-        #expect(made.warnings.count == 3, "\(made.warnings)"); let none = try await room(dir).develop(Job(id: "x", frames: [Frame(id: "wall", jpeg: file, capturedAt: .now)], steps: [.levelEyes, .closer(.face, 35), .xpan], placement: .eyes), quick: true); #expect(none.warnings.count == 3 && !none.isUntouched, "\(none.warnings)")
+        #expect(made.warnings.count == 3 && made.missed == made.warnings && Set(made.idle) == Set(made.job.steps), "\(made.warnings)"); let none = try await room(dir).develop(Job(id: "x", frames: [Frame(id: "wall", jpeg: file, capturedAt: .now)], steps: [.levelEyes, .closer(.face, 35), .xpan], placement: .eyes), quick: true); #expect(none.warnings.count == 3 && !none.isUntouched, "\(none.warnings)"); #expect(none.idle == [.levelEyes, .closer(.face, 35)] && none.missed.count == 2, "the strip was cut all the same")
         let d = color(try PhotoFile.open(made.after)) - color(try PhotoFile.open(file)); #expect(abs(d.y) < 0.01, "and leaves it alone")
     }
     /// The log says what you asked, who understood it and what came of it, but not which photo it was, nor why a company said no.
