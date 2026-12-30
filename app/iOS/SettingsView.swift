@@ -17,7 +17,7 @@ struct SettingsView: View {
             List {
                 Section {
                     ForEach(Listener.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: listener == choice) { listener = choice } }
-                } header: { Text("When you say what to do") } footer: { Text("“Say it” sends what you've said about this photo and done to it, never the photo. “Say it + photo” sends a small copy too, then the result, so Gemini can check its own work.") }
+                } header: { Text("When you say what to do") } footer: { Text("“Say it” sends what you and Gemini said about this photo and what was done to it, never the photo. “Say it + photo” sends a small copy too, then the result, so Gemini can check its own work.") }
                 if listener == .gemini {
                     Section { ForEach(GeminiModel.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: eye == choice) { eye = choice } } } header: { Text("Who looks at a photo you show") }
                 }
@@ -32,7 +32,7 @@ struct SettingsView: View {
                     Text("Worked out on this phone, from other photos you took around the same time.")
                 }
                 Section { Toggle("Debug", isOn: $debugs).tint(Color.safelight) } footer: {
-                    Text("Asks both Gemini and Apple what you meant, so what you say and what you've done to the photo go to Google even if you picked Apple. Both answers are written down on this phone. You still get the one you picked. While you edit, a Steps button shows each look it took: what it saw, what it thought and what it did.")
+                    Text("Asks both Gemini and Apple what you meant, so what you say and what you've done to the photo go to Google even if you picked Apple. Both answers are written down on this phone. You still get the one you picked. While you edit, tap what was done to see each look it took: what it saw, what it thought and which tools it used.")
                 }
                 if debugs, listener != .gemini, backup.company != .gemini { KeySection(company: .gemini, model: .geminiLight) }
             }

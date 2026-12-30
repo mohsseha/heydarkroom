@@ -180,7 +180,7 @@ import XCTest
         let cells = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'photo-' AND NOT value CONTAINS 'RAW'")), ios = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         func answer(_ yes: Bool, _ name: String) { see(ios, 20, "iOS should ask"); keep(name); ios.buttons.matching(NSPredicate(format: yes ? "label == 'Delete'" : "label BEGINSWITH 'Don'")).firstMatch.tap(); waitFor("answered", ios, "exists == false") }
         func isGone(_ name: String) { waitFor("\(name) is gone", app.descendants(matching: .any)[name], "exists == false", 20) }
-        see(cells.element(boundBy: 5), 30); let all = (0..<16).map { cells.element(boundBy: $0).identifier }, names = Array(all.dropFirst(3).filter { name in all.count { $0 == name } == 1 }.prefix(5)); XCTAssertEqual(names.count, 5)          // an edit has the time of its original
+        see(cells.element(boundBy: 5), 30); let all = (0..<min(16, cells.count)).map { cells.element(boundBy: $0).identifier }, names = Array(all.dropFirst(3).filter { name in all.count { $0 == name } == 1 }.prefix(5)); XCTAssertEqual(names.count, 5)          // an edit has the time of its original
         // The one you're looking at. Say no and you still are.
         app.descendants(matching: .any)[names[0]].tap(); see(app.buttons["Delete"]); keep("a photo, with Delete"); app.buttons["Delete"].tap(); answer(false, "iOS asks about one"); see(app.buttons["Delete"]); XCTAssert(app.buttons["Delete"].isEnabled)
         app.buttons["Delete"].tap(); answer(true, "iOS asks again"); expectNews("Deleted 1 photo (in Recently Deleted)"); XCTAssertFalse(app.buttons["Undo"].exists); isGone(names[0]); keep("one deleted")

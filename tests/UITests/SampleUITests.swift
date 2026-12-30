@@ -210,6 +210,10 @@ import XCTest
         app.buttons["Undo"].tap(); waitFor("one step back", line, "label == 'XPan'", 5); XCTAssertEqual(strip.value as? String, moved)
         app.buttons["Full photo"].tap(); waitFor("whole", line, "label == 'As shot'", 5); say("zoom in a bit"); waitFor("closer", line, "label BEGINSWITH 'Closer'", 60); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); let closer = summary
         say("zoom in on her face"); see(problem, 60); XCTAssert(problem.label.contains("Couldn't find a face"), problem.label); XCTAssertEqual(summary, closer); keep("just as close as before")
+        // Tap what was done, and the whole conversation is there. It says what came of each, not what was tried.
+        let talk = app.scrollViews["conversation"], turns = app.descendants(matching: .any).matching(identifier: "turn"); line.tap(); see(talk); waitFor("four things said", turns.element(boundBy: 3), "exists == true", 5); keep("the conversation"); XCTAssertFalse(app.buttons["Vivid"].exists, "in place of the films")
+        let said = (0..<4).map { turns.element(boundBy: $0).label }; XCTAssert(said[0].contains("zoom in on her face") && said[0].contains("Couldn't find a face") && !said[0].contains("Closer"), said[0]); XCTAssert(said[1].contains("Acros") && said[1].contains("You took this back"), said[1]); XCTAssert(said[2].contains("Closer"), said[2])
+        say("brighter"); waitFor("you can go on talking", turns.element(boundBy: 4), "label CONTAINS 'Brighter'", 60); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); keep("still talking"); line.tap(); see(app.buttons["Vivid"]); XCTAssertFalse(talk.exists)
     }
 }
 /// By voice: the frame is there from the first word until the answer, and not a moment longer.
@@ -229,7 +233,7 @@ import XCTest
 }
 /// The same with a real key and real answers: TEST_RUNNER_REAL=1, after givekey.sh. The pictures are paintings.
 @MainActor final class RealShowUITests: AppCase {
-    override var arguments: [String] { super.arguments + ["-listener", "gemini", "-debugsListening", "YES"] }
+    override var arguments: [String] { super.arguments + ["-listener", "gemini"] }
     override func setUp() async throws { try XCTSkipIf(ProcessInfo.processInfo.environment["REAL"] == nil, "Only with a real key."); try await super.setUp() }
     func testItSees() {
         let show = app.buttons["show"], field = app.textFields.firstMatch
@@ -241,17 +245,18 @@ import XCTest
     func testSecondLook() {
         let show = app.buttons["show"], field = app.textFields.firstMatch, line = app.staticTexts["summary"], enough = app.buttons["enough"], shown = app.descendants(matching: .any)["shown"]
         func ask(_ words: String) { waitFor("ready to show", show, "isEnabled == true"); show.tap(); see(field); field.typeText(words); app.buttons["Do it"].tap() }
-        open("Cole"); XCTAssertFalse(app.buttons["Steps"].exists); ask("make the sky really dark and dramatic"); see(enough, 40); XCTAssertNotEqual(summary, "As shot", "the first try is there while it looks again"); keep("checking its work"); XCTAssert(shown.waitForNonExistence(timeout: 40)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); let dark = summary; XCTAssert(dark.contains("sky"), dark); keep("dark sky")
-        see(app.buttons["Steps"]); app.buttons["Steps"].tap(); see(app.navigationBars["Steps"]); sleep(1); keep("steps"); XCTAssertGreaterThan(app.descendants(matching: .any).matching(identifier: "step").count, 0); app.buttons["Close"].firstMatch.tap(); see(show)
-        ask("a bit less of that"); XCTAssert(shown.waitForExistence(timeout: 10)); if enough.waitForExistence(timeout: 30) { enough.tap() }; XCTAssert(shown.waitForNonExistence(timeout: 20)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); XCTAssert(summary.contains("sky"), "still some of it: \(summary)"); keep("a bit less")
+        open("Cole"); line.tap(); XCTAssertFalse(app.scrollViews["conversation"].exists, "nothing said yet"); ask("make the sky really dark and dramatic"); see(enough, 40); XCTAssertNotEqual(summary, "As shot", "the first try is there while it looks again"); keep("checking its work"); XCTAssert(shown.waitForNonExistence(timeout: 40)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); let dark = summary; XCTAssert(dark.contains("sky"), dark); keep("dark sky")
+        let turns = app.descendants(matching: .any).matching(identifier: "turn"); line.tap(); see(app.scrollViews["conversation"]); sleep(1); keep("the conversation"); XCTAssert(turns.firstMatch.label.contains("Checked"), turns.firstMatch.label); see(show)          // it stays open while you go on
+        ask("a bit less of that"); XCTAssert(shown.waitForExistence(timeout: 10)); if enough.waitForExistence(timeout: 30) { enough.tap() }; XCTAssert(shown.waitForNonExistence(timeout: 20)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); XCTAssert(summary.contains("sky"), "still some of it: \(summary)"); keep("a bit less"); XCTAssertEqual(turns.count, 2)
         app.buttons["Undo"].tap(); waitFor("back to dark", line, "label == '\(dark)'", 10); app.buttons["Undo"].tap(); waitFor("back to the start", line, "label == 'As shot'", 10); XCTAssertFalse(app.buttons["Undo"].exists)
     }
     /// The phone finds nothing level in a misty painting. Gemini sees that it still slopes, and turns it by eye. One Undo takes that back.
     func testHorizonByEye() {
         let show = app.buttons["show"], field = app.textFields.firstMatch, line = app.staticTexts["summary"], shown = app.descendants(matching: .any)["shown"], problem = app.descendants(matching: .any).matching(identifier: "problem")
         func ask(_ words: String) { waitFor("ready to show", show, "isEnabled == true"); show.tap(); see(field); field.typeText(words); app.buttons["Do it"].tap(); XCTAssert(shown.waitForExistence(timeout: 10)); XCTAssert(shown.waitForNonExistence(timeout: 60)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60) }
+        app.terminate(); app.launchArguments += ["-debugsListening", "YES"]; app.launch()          // with the details
         open("Monet, Waterloo"); ask("turn it five degrees to the left"); let crooked = summary; XCTAssert(crooked.contains("Turned"), crooked); keep("crooked")
-        ask("straighten it, the bridge slopes"); keep("by eye"); XCTAssertEqual(problem.count, 0, "it's done, so nothing is wrong"); app.buttons["Steps"].tap(); sleep(1); keep("steps to level"); XCTAssertGreaterThan(app.descendants(matching: .any).matching(identifier: "step").count, 1); app.buttons["Close"].firstMatch.tap()
+        ask("straighten it, the bridge slopes"); keep("by eye"); XCTAssertEqual(problem.count, 0, "it's done, so nothing is wrong"); line.tap(); sleep(1); keep("how it got level"); XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "turn").count, 2)
         app.buttons["Undo"].tap(); waitFor("one step back", line, "label == '\(crooked)'", 10)
         app.buttons["Undo"].tap(); waitFor("back to the start", line, "label == 'As shot'", 10); XCTAssertFalse(app.buttons["Undo"].exists)
     }
@@ -285,7 +290,9 @@ import XCTest
     override var arguments: [String] { super.arguments + ["-hear", ""] }
     func testSayingNothing() {
         open("Coast 4"); app.buttons["say"].tap(); let done = app.buttons["Done talking"]; see(done); done.tap(); let problem = app.descendants(matching: .any)["problem"]; see(problem, 5); XCTAssertEqual(problem.label, "I didn't hear anything."); keep("said nothing at all"); XCTAssertEqual(summary, "As shot")
-        app.buttons["say"].tap(); see(done); XCTAssertFalse(problem.exists, "gone while it listens"); app.buttons["Close"].tap(); see(app.buttons["Select"])
+        app.buttons["say"].tap(); see(done); XCTAssertFalse(problem.exists, "gone while it listens")
+        app.buttons["Type"].tap(); see(app.textFields.firstMatch); app.textFields.firstMatch.typeText("brighter"); app.buttons["Do it"].tap(); waitFor("done", app.staticTexts["summary"], "label == 'Brighter'", 60); app.staticTexts["summary"].tap(); see(app.scrollViews["conversation"]); keep("a short conversation")
+        app.buttons["say"].tap(); see(done); done.tap(); see(problem, 5, "also while you're reading the conversation"); app.staticTexts["summary"].tap(); XCTAssertFalse(app.scrollViews["conversation"].exists)
     }
 }
 /// Text at one of the largest sizes.

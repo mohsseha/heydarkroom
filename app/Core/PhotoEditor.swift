@@ -5,31 +5,19 @@ import Foundation
 
 /// What was said about this photo before, and what's been done to it. So "a bit less" means something.
 public struct Talk: Sendable {
-    public var earlier: [String], done: Job?
-    public init(earlier: [String] = [], done: Job? = nil) { self.earlier = earlier; self.done = done }
+    public var earlier: [String], done: Job?, answer: String
+    public init(earlier: [String] = [], done: Job? = nil, answer: String = "") { self.earlier = earlier; self.done = done; self.answer = answer }
     /// With the numbers, so it knows how far it went.
     var soFar: String { let steps = done?.steps.map(\.inDetail) ?? []; return steps.isEmpty ? "" : "On the photo so far: \(steps.joined(separator: ", ")).\n" }
     var text: String { soFar + (earlier.isEmpty ? "" : "What they said about it before, the oldest first: \(earlier.suffix(5).map { "“\($0)”" }.joined(separator: ", ")).\n") }
+    /// Only for Gemini, whose own words these are.
+    var offer: String { answer.isEmpty ? "" : "The last thing you told them: “\(answer)”\n" }
 }
 
-/// What you said about one photo, in order, and whether you kept it.
-public struct Memory: Sendable {
-    private var said: [(words: String, before: Job, isDone: Bool, isBack: Bool)] = []
-    public init() {}
-    /// `again`: the same request once more, now that it sees the photo. That's still one thing you said.
-    public mutating func hear(_ words: String, before: Job, after: Job, again: Bool = false) {
-        if again, said.last?.words == words { said.removeLast() }
-        said = said.suffix(4) + [(words, before, before != after, false)]
-    }
-    /// You took something back. Only when that was what you said, and not a film you tapped since, is it noted.
-    public mutating func undid(to job: Job) { if let i = said.lastIndex(where: { $0.isDone && !$0.isBack }), said[i].before == job { said[i].isBack = true } }
-    public func earlier(again words: String? = nil) -> [String] { (words != nil && said.last?.words == words ? said.dropLast() : said[...]).map { $0.words + ($0.isBack ? " (then took that back)" : "") } }
-}
-
-/// What to do, and how it got there.
+/// What to do, and how it got there. `words` is what it says to you. Those and `thought` are about your photo, so they're never in the log.
 public struct Advice: Sendable {
-    public var wishes: [Wish], thought = "", result = "", tools = "", by = "", seconds = 0.0
-    public init(wishes: [Wish], thought: String = "", result: String = "", tools: String = "", by: String = "", seconds: Double = 0) { self.wishes = wishes; self.thought = thought; self.result = result; self.tools = tools; self.by = by; self.seconds = seconds }
+    public var wishes: [Wish], words = "", thought = "", result = "", tools = "", by = "", seconds = 0.0
+    public init(wishes: [Wish], words: String = "", thought: String = "", result: String = "", tools: String = "", by: String = "", seconds: Double = 0) { self.wishes = wishes; self.words = words; self.thought = thought; self.result = result; self.tools = tools; self.by = by; self.seconds = seconds }
     /// Light and color are worth a second look. A crop is where it was pointed.
     public var isWorthALook: Bool { wishes.contains { switch $0 { case .step(let step): step.isLightOrColor || step.isTurning; default: false } } }
 }
@@ -44,7 +32,7 @@ enum PhotoEditor {
     /// All there is to correct on a second look. The crop and the film are what you asked for.
     static let small = ["brighter", "darker", "punchier", "softer", "warmer", "cooler", "strongerColors", "palerColors", "turnRight", "turnLeft"] + more
     /// Tells one wording from another in the log.
-    static let tag = String(Darkroom.seed(instructions + blind + sight + again), radix: 36).suffix(3)
+    static let tag = String(Darkroom.seed(instructions + voice + blind + sight + again), radix: 36).suffix(3)
 
     static let instructions = """
         You are a photographer with forty years behind the camera, and a master printer in the darkroom. The one who took this photo says what they want, and you do it with the tools below. Speech recognition may have misheard a word: go by the sound and the sense ("straiten" is straighten, "expand" or "X pan" is xpan, "valve ya" is velvia).
@@ -87,6 +75,14 @@ enum PhotoEditor {
         "get rid of that car" -> cannot
         "no, go back one" -> undo
         """
+    /// Added when you asked for something, not when it checks its own work.
+    static let voice = """
+
+
+        YOUR WORDS
+        Choose the tools first, all of them, just as above. Then say in words what you are doing and why, as you would across a light table: one short sentence. Never ask whether to. If you see the photo and the next step is plain, offer it in a few words more: "the rocks could come up too". No numbers, no names of tools, and don't promise that it worked.
+        When they only ask you something, answer it in words, with no tools. When they say yes to what you offered, do that.
+        """
     /// Added when it only gets your words. Guessing at a thing it can't see helps nobody.
     static let blind = """
 
@@ -96,6 +92,7 @@ enum PhotoEditor {
         But closer and keep may be about something else in the photo: a house, a dog, the red boat, the thing on the left. Nobody can find that without looking, so say what it is in name, in one to three words, and put no face, people or middle in its place. Speech recognition may have garbled the rest: "a tight crop on the car alone" is closer, with name "car".
         Light and color go by everything, or by a part or a color that comes with what they name: trees and grass are greens, the ocean is blues, "the red car is too loud" is palerColors reds, snow that looks blue is warmer everything. Only when nothing like that fits is it part thing, with its name: "brighten up the car" is brighter, part thing, name "car".
         name is empty when they mean something the app can find, the middle, the whole photo or picture, or nothing in particular ("zoom in a bit").
+        In words, never describe the photo, nor offer a next step: you haven't seen it.
         """
     /// Added when you show it the picture.
     static let sight = """
@@ -134,16 +131,17 @@ enum PhotoEditor {
             if before != nil { answer["result"] = choice(verdicts, "What you'd say of it, before you touch it again") }
             answer["look"] = ["type": "string", "description": "What you see and what you're after, in twelve words at most"]
             input = [before, glance].compactMap { $0 }.map { ["type": "image", "data": $0.jpeg.base64EncodedString(), "mime_type": "image/jpeg"] }
-            input.append(["type": "text", "text": talk.text + "Light meter: \(glance.meter)\n" + Q.words(said)])
+            input.append(["type": "text", "text": talk.text + (before == nil ? talk.offer : "") + "Light meter: \(glance.meter)\n" + Q.words(said)])
         } else {
             fields["amount"] = choice(Q.Amount.allCases.map(\.rawValue), "How much: normal unless they say")
             fields["degrees"] = ["type": "number", "description": "Only for turnRight and turnLeft. \(Q.degreesMeaning)"]
             fields["name"] = ["type": "string", "description": "With closer, keep, and the parts thing and around: the thing in the photo they mean, in one to three words, if the app can't find it by itself. Or else empty"]
-            input = [["type": "text", "text": talk.text + Q.words(said)]]
+            input = [["type": "text", "text": talk.text + talk.offer + Q.words(said)]]
         }
         let line: [String: Any] = ["type": "object", "required": ["tool", "part", "amount", "degrees", "name"] + (glance == nil ? [] : ["box_2d"]), "properties": fields]
         answer["tools"] = ["type": "array", "items": line] as [String: Any]
-        return try it.request(system: instructions + (glance == nil ? blind : sight) + (before == nil ? "" : again), input: input, schema: ["type": "object", "required": answer.keys.sorted(), "properties": answer], within: glance == nil ? 12 : before == nil ? 25 : 9)          // a check nobody asked for isn't worth waiting for
+        if before == nil { answer["words"] = ["type": "string", "description": "What you say to them: one short sentence"] }          // it answers in the order of the alphabet, so the tools are chosen by then
+        return try it.request(system: instructions + (glance == nil ? blind : sight) + (before == nil ? voice : again), input: input, schema: ["type": "object", "required": answer.keys.sorted(), "properties": answer], within: glance == nil ? 12 : before == nil ? 25 : 9)          // a check nobody asked for isn't worth waiting for
     }
 
     /// One line of its answer, as it came.
@@ -160,7 +158,7 @@ enum PhotoEditor {
         var short: String { "\(tool) \(part.rawValue) \(amount)" + (degrees == 0 ? "" : " \(degrees.formatted()) degrees") + (!box.isEmpty ? ", pointing at the \(name.isEmpty ? "?" : name) \(box.map { Int($0) })" : name.isEmpty ? "" : ", if it could see the \(name)") }
     }
     static let verdicts = ["good", "tooMuch", "notEnough", "somethingOff"]
-    struct Answer: Decodable { let look: String?, result: String?; let tools: [Line] }
+    struct Answer: Decodable { let look: String?, result: String?, words: String?; let tools: [Line] }
     static func read(_ json: String) throws -> Answer {
         guard let answer = try? JSONDecoder().decode(Answer.self, from: Data(json.utf8)), answer.tools.count <= 12 else { throw ReaderTrouble.noAnswer("Gemini") }
         return answer
@@ -176,6 +174,6 @@ extension GeminiReader {
     /// `before`: how it was when you asked, and `glance` is how it is now. Then it's checking its own work.
     func edit(_ said: [String], _ talk: Talk = .init(), showing glance: Glance? = nil, after before: Glance? = nil) async throws -> Advice {
         let began = Date.now, json = try await answer(to: PhotoEditor.request(said, talk, glance, before: before, from: self)), read = try PhotoEditor.read(json)
-        return Advice(wishes: PhotoEditor.wishes(read, about: glance, isCheck: before != nil), thought: read.look ?? "", result: read.result ?? "", tools: read.tools.map(\.short).joined(separator: ", "), by: model, seconds: Date.now.timeIntervalSince(began))
+        return Advice(wishes: PhotoEditor.wishes(read, about: glance, isCheck: before != nil), words: (read.words ?? "").trimmingCharacters(in: .whitespacesAndNewlines), thought: read.look ?? "", result: read.result ?? "", tools: read.tools.map(\.short).joined(separator: ", "), by: model, seconds: Date.now.timeIntervalSince(began))
     }
 }

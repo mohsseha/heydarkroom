@@ -1,4 +1,4 @@
-# said about a photo that has been worked on already: the words, what it should take, what's done so far, and what was said before
+# said about a photo that has been worked on already: the words, what it should take, what's done so far, what was said before, and what it answered last
 that's a bit too much	Brighter sky -?\d+	light sky -70	make the sky a lot darker
 not quite that dark	Brighter sky	light sky -70	darker sky, a lot
 a little less warm	Cooler -15	warmth everything 35	warm it up
@@ -14,3 +14,7 @@ undo that	undo	light everything 35	brighter
 the ground went too dark	Brighter ground	light ground -70	burn in the ground
 same thing but on the ground	Darker ground	light sky -35	make the sky darker
 and a bit more red in the shadows	More red in the shadows 15	warmth highlights 35	warm up the highlights
+yes, do that	Brighter shadows	light sky -35	make the sky darker	The sky comes down so the clouds show. The shadows under the trees could come up too.
+yes please	Warmer	contrast everything 35	give it more punch	More contrast wakes it up. A little warmth would suit the evening light.
+sure, go ahead	Acros;?	straighten	what would you do with it?	I'd let the shapes speak and print it in black and white, on Acros.
+okay but only a touch	Paler greens -?15	light everything 20	brighten it a little	That opens it up. The grass is loud now, so the greens could be paler.

@@ -113,7 +113,8 @@ private struct PicturePage: View {
     @State private var words = ""
     /// What it sees in the photo while it looks once more at what it made of it.
     @State private var glimpse: String?
-    @State private var showsSteps = false
+    /// The line that says what was done is open: the whole conversation is there, in place of the films.
+    @State private var isReading = false
     @AppStorage(Listener.debugs) private var debugs = false
     /// You tapped "Say it + photo" or "Show it": the picture goes to Gemini with this request. Never remembered for the next one.
     @State private var showing = false
@@ -178,7 +179,6 @@ private struct PicturePage: View {
         .onAppear { canShow = Listener.chosen == .gemini && Keychain.key(for: .gemini) != nil }
         .onDisappear { ear.drop(); if showing { asking?.cancel(); showing = false } }
         .sheet(isPresented: $importing) { FilmsView() }
-        .sheet(isPresented: $showsSteps) { StepsView(picture: picture) }
         .task { await model.room.getOutlinesReady() }
         .alert("What should I do?", isPresented: $typing) {
             TextField("Darker sky, square, Acros", text: $words)
@@ -263,10 +263,20 @@ private struct PicturePage: View {
     private var caption: some View {
         let name = picture.frames.first?.pictureName, did = comparing ? picture.canChoose && name != "Edited" ? "Original \(name ?? "")" : "Original" : picture.canChoose && picture.job.steps.isEmpty ? "" : picture.inWords, source = source
         let words = [did.isEmpty ? nil : did, source?.text].compactMap(\.self).joined(separator: " · ")
-        return Text("\(Text(did))\(Text(did.isEmpty || source == nil ? "" : " · ").foregroundStyle(Color.quiet))\(Text(source?.text ?? (did.isEmpty ? "As shot" : " ")).foregroundStyle(source?.isTrouble == true ? .orange : Color.quiet))")
-            .font(.subheadline.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(words.isEmpty ? "As shot" : words).accessibilityIdentifier("summary")
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text("\(Text(did))\(Text(did.isEmpty || source == nil ? "" : " · ").foregroundStyle(Color.quiet))\(Text(source?.text ?? (did.isEmpty ? "As shot" : " ")).foregroundStyle(source?.isTrouble == true ? .orange : Color.quiet))")
+                .font(.subheadline.weight(.medium)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(words.isEmpty ? "As shot" : words).accessibilityIdentifier("summary")
+            if canRead {
+                Image(systemName: "chevron.down").imageScale(.small).font(.caption.weight(.medium)).foregroundStyle(Color.quiet).rotationEffect(.degrees(isReading ? 180 : 0))
+                    .accessibilityLabel("Conversation").accessibilityValue(isReading ? "Open" : "Closed").accessibilityAddTraits(.isButton).accessibilityRemoveTraits(.isImage)
+            }
+        }
+        .frame(minHeight: 44, alignment: .leading).contentShape(.rect).onTapGesture { if canRead { withAnimation(.snappy(duration: 0.3)) { isReading.toggle() } } }
     }
+    private var canRead: Bool { !picture.memory.turns.isEmpty }
+    /// It's the last thing in the open conversation already.
+    private func isToRead(_ reply: Reply) -> Bool { isReading && picture.memory.turns.last.map { [$0.trouble, $0.answer].contains(reply.text) } == true }
     private var shown: URL? {
         let camera = (picture.result?.frames.first ?? picture.frames.last)?.finished
         guard !picture.isPlain, !comparing, let result = picture.result else { return camera }
@@ -281,10 +291,12 @@ private struct PicturePage: View {
                 HStack(spacing: 8) { caption; Spacer(minLength: 0); back.allowsHitTesting(!showing) }.frame(minHeight: 36)
                 if picture.isReady, !picture.isPlain, !comparing { ForEach((picture.result?.warnings ?? []).filter { $0 != picture.result?.inexact && picture.result?.missed.contains($0) != true }, id: \.self) { trouble($0) } }
             }
-            if let reply = picture.reply, !ear.isListening, thinking == nil { answer(reply) }
+            if let reply = picture.reply, !ear.isListening, thinking == nil, !isToRead(reply) || (reply.needsPhoto && canShow) { answer(reply) }
+            if isReading, canRead { ConversationView(turns: picture.memory.turns, isDetailed: debugs).frame(height: height == .compact ? 200 : 290).transition(.opacity) } else {
             if let result = picture.result, result.choices.count > 1, picture.isBestOf { rivals(result).allowsHitTesting(!showing) }          // while Gemini sees it, it stays as it is
             HStack(spacing: 8) { shapes; if picture.canChoose { start.padding(.leading, 10) } }.allowsHitTesting(!showing)          // JPG or RAW is another choice, so it sits a little apart
             if !picture.isSeparate { filmRow.allowsHitTesting(!showing) }
+            }
             talk
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -296,7 +308,6 @@ private struct PicturePage: View {
     private var quote: some View { Text("“\(picture.said ?? "")”").font(.subheadline.weight(.medium)).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("said") }
     /// The two ways back from what you did, beside it.
     @ViewBuilder private var back: some View {
-        if debugs, !picture.looks.isEmpty { Tile(title: "Steps", isSmall: true) { showsSteps = true } }
         if picture.canUndo { Tile(title: "Undo", isSmall: true) { picture.undo(); model.room.onEvent?("you tapped Undo, now \(picture.job.log)") } }
         if !picture.job.steps.isEmpty, picture.problem == nil { Tile(title: "Original", spoken: comparing ? "Show edit" : "Show original", isOn: comparing, isSmall: true) { comparing.toggle() } }
     }
@@ -316,7 +327,7 @@ private struct PicturePage: View {
         }
     }
     /// What you said and why it isn't done. If that takes seeing the photo, one tap shows it, with the same words.
-    private func answer(_ reply: Picture.Reply) -> some View {
+    private func answer(_ reply: Reply) -> some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 if let said = picture.request?.said.last(where: { !$0.isEmpty }) { Text("“\(said)”").font(.footnote).foregroundStyle(Color.quiet).lineLimit(2) }

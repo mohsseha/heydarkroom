@@ -29,16 +29,11 @@ final class Picture: Identifiable {
     /// What you asked for last, until you change something yourself. So it can be asked again with the photo, without saying it twice.
     struct Request { let said: [String], wasShown: Bool, before: Job }
     var request: Request?
-    /// What you said about it so far, so "a bit less" means something.
-    private(set) var memory = Memory()
-    /// What Gemini or Apple made of it, one look after another. To see how it works: shown with Debug on.
-    struct Look: Identifiable { let id = UUID(); let said: String, advice: Advice, seen: Data?, isCheck: Bool; var after = "" }
-    private(set) var looks: [Look] = []
-    func note(_ look: Look) { looks = looks.suffix(11) + [look] }
-    func note(after: String) { if !looks.isEmpty { looks[looks.count - 1].after = after } }
-    func heard(_ words: String, before: Job, again: Bool) { memory.hear(words, before: before, after: job, again: again) }
+    /// The conversation about it so far: what you said, what it answered, and what came of it.
+    private(set) var memory: Memory
+    /// `shown`: what Gemini saw, if you showed it. Without `advice` it failed, and `reply` says why.
+    func heard(_ words: String, before: Job, _ advice: Advice?, isShown: Bool, seen: Data? = nil, _ reply: Reply?, again: Bool) { memory.hear(words, shown: isShown, before: before, after: job, advice, seen: seen, trouble: reply?.text ?? "", again: again) }
     /// Why you didn't get all of it. One at a time, the latest. `needsPhoto`: it could be done by someone who sees the photo.
-    struct Reply: Equatable { let text: String; var needsPhoto = false }
     var reply: Reply?
 
     fileprivate(set) var result: Developed?
@@ -47,7 +42,7 @@ final class Picture: Identifiable {
     /// Made at full size to look at closely, uncropped. The last few, to go back and forth.
     @ObservationIgnored fileprivate var closeUps: [Developed] = []
 
-    init(_ job: Job, said: String? = nil) { id = job.id; self.job = job; self.said = said; frames = job.frames; kind = job.steps.contains(.stitch) ? .stitch : job.steps.contains(.pickEyes) ? .best : .one }
+    init(_ job: Job, said: String? = nil) { memory = said.map { Memory(note: $0, job) } ?? Memory(); id = job.id; self.job = job; self.said = said; frames = job.frames; kind = job.steps.contains(.stitch) ? .stitch : job.steps.contains(.pickEyes) ? .best : .one }
 
     /// One film at a time, and always in the order the work is done.
     func set(_ steps: [Step], placement: Placement? = nil) {
@@ -63,11 +58,13 @@ final class Picture: Identifiable {
     }
     private static func cropsAlike(_ a: Job, _ b: Job) -> Bool { a.shape == b.shape && a.placement == b.placement && a.held == b.held && a.steps.filter(\.isCloser) == b.steps.filter(\.isCloser) }
     /// It looked at its own work and puts something right. That's still the same request: one Undo takes all of it back.
-    func touchUp(_ wishes: [Wish]) {
-        var next = job; next.take(wishes); guard next != job else { return }
+    func touchUp(_ check: Advice, seen: Data) {
+        let wishes = check.wishes, turns = wishes.contains { if case .step(let step) = $0 { step.isTurning } else { false } }
+        var next = job; next.take(wishes); defer { memory.checked(check, seen: seen, after: job, isSettled: turns) }
+        guard next != job else { return }
         if job == request?.before { past = past.suffix(30) + [(job, position)] }          // the first look came to nothing, so this is what you can undo
         job = next; problem = nil
-        if wishes.contains(where: { if case .step(let step) = $0 { step.isTurning } else { false } }) { reply = nil }          // the phone found nothing to level it by, but by eye it worked
+        if turns { reply = nil }          // the phone found nothing to level it by, but by eye it worked
     }
     /// What you said, on top of what's there already.
     func take(_ wishes: [Wish]) { if wishes.contains(.undo) { undo() } else { var next = job; next.take(wishes); change(to: next) } }
@@ -86,7 +83,7 @@ final class Picture: Identifiable {
             if rest.steps == last.job.steps, rest.start == last.job.start, rest.shape == nil || (rest.placement == last.job.placement && rest.held == last.job.held) { rest = last.job; past.removeLast() }
         }
         if rest.steps == job.steps.filter({ !made.idle.contains($0) }) { result?.job = rest }          // the same picture, so it needn't be made again
-        job = rest
+        memory.missed(made.idle, was: job, now: rest, trouble: made.missed.joined(separator: " ")); job = rest
         reply = Reply(text: made.missed.joined(separator: " "), needsPhoto: request?.wasShown == false && made.idle.contains(where: \.isCloser))
     }
     var film: Film? {

@@ -16,13 +16,13 @@
 		3D0DA98636C7728BF911B0C1 /* PhotosSaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 358503CC05B5AE8278F402DB /* PhotosSaver.swift */; };
 		485752A173D1128DC2E517FF /* Style.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D55A4C61501230099270AFA /* Style.swift */; };
 		61A60513D159DCC16E266918 /* Thumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA1E8D107AFC897BCBB9B308 /* Thumbnail.swift */; };
+		683F5040FF7D10BFA07287BC /* ConversationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2382150E596EC46E0BFF722 /* ConversationView.swift */; };
 		7CB45939556535156C6BE297 /* HowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D09EFA2A5D030A8BED4A26EC /* HowView.swift */; };
 		7FF34313B8B19DAF4BE3C866 /* TroubleUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9712F22B20C3E634ED7AAE36 /* TroubleUITests.swift */; };
 		8D2F711C3C05920ED0CB138A /* Loupe.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E5F244DE817202F2B85B6F /* Loupe.swift */; };
 		90B6883AAC5E570A5238B056 /* ConnectUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01F19591BC619895D32A4314 /* ConnectUITests.swift */; };
 		985F88B22EDECE0A5B431D14 /* FilmsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF5F4130D2EFC8D7AA86E60E /* FilmsView.swift */; };
 		AFAA4E22661DA1495A9D20F2 /* ClosedEyesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0092ED14CC0B0E3934577E06 /* ClosedEyesView.swift */; };
-		C0E613FFEE07EBD2FCAD6DDA /* StepsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C3807C027B69C86B1D86B38 /* StepsView.swift */; };
 		D18C0637611CBF42C0EFF15E /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20447FA3BE4BF27366F94DD4 /* SettingsView.swift */; };
 		D4E12CDDFC60665E4263C91F /* DarkroomModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60878D4A4EC2F62697BDD83C /* DarkroomModel.swift */; };
 		DD8FC75F90F11C3D363A4D92 /* HeyDarkroomApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79DC5DE28A0B529237D33DF6 /* HeyDarkroomApp.swift */; };
@@ -59,7 +59,6 @@
 		6FA5EA140DAEDC972445B75B /* Driver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Driver.swift; sourceTree = "<group>"; };
 		7621C3AC8F9E4E0B841968DC /* CardUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardUITests.swift; sourceTree = "<group>"; };
 		79DC5DE28A0B529237D33DF6 /* HeyDarkroomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeyDarkroomApp.swift; sourceTree = "<group>"; };
-		8C3807C027B69C86B1D86B38 /* StepsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StepsView.swift; sourceTree = "<group>"; };
 		8D8F929887324D998A01481D /* Ear.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Ear.swift; sourceTree = "<group>"; };
 		91E41BA2FA91A29353A0B996 /* ConnectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectView.swift; sourceTree = "<group>"; };
 		9619344AE098AC72F6EE227F /* hey_darkroom */ = {isa = PBXFileReference; lastKnownFileType = folder; name = hey_darkroom; path = ..; sourceTree = SOURCE_ROOT; };
@@ -70,6 +69,7 @@
 		CF5F4130D2EFC8D7AA86E60E /* FilmsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilmsView.swift; sourceTree = "<group>"; };
 		D09EFA2A5D030A8BED4A26EC /* HowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HowView.swift; sourceTree = "<group>"; };
 		D283D6C70A6E7040A54F2706 /* Picture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Picture.swift; sourceTree = "<group>"; };
+		E2382150E596EC46E0BFF722 /* ConversationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationView.swift; sourceTree = "<group>"; };
 		EA1E8D107AFC897BCBB9B308 /* Thumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thumbnail.swift; sourceTree = "<group>"; };
 		EE4D3CA2AC3DD71F83222DCF /* PhotoLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibrary.swift; sourceTree = "<group>"; };
 		F1E5F244DE817202F2B85B6F /* Loupe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Loupe.swift; sourceTree = "<group>"; };
@@ -121,6 +121,7 @@
 				A791EC784AE66922C29756F7 /* Assets.xcassets */,
 				0092ED14CC0B0E3934577E06 /* ClosedEyesView.swift */,
 				91E41BA2FA91A29353A0B996 /* ConnectView.swift */,
+				E2382150E596EC46E0BFF722 /* ConversationView.swift */,
 				60878D4A4EC2F62697BDD83C /* DarkroomModel.swift */,
 				8D8F929887324D998A01481D /* Ear.swift */,
 				A979B5E26C0247E8D20252D9 /* EditorView.swift */,
@@ -135,7 +136,6 @@
 				D283D6C70A6E7040A54F2706 /* Picture.swift */,
 				1D62F822D05DB79562DC3929 /* Samples */,
 				20447FA3BE4BF27366F94DD4 /* SettingsView.swift */,
-				8C3807C027B69C86B1D86B38 /* StepsView.swift */,
 				2D55A4C61501230099270AFA /* Style.swift */,
 				EA1E8D107AFC897BCBB9B308 /* Thumbnail.swift */,
 			);
@@ -270,6 +270,7 @@
 			files = (
 				AFAA4E22661DA1495A9D20F2 /* ClosedEyesView.swift in Sources */,
 				E80D37496CC521750B1FCD54 /* ConnectView.swift in Sources */,
+				683F5040FF7D10BFA07287BC /* ConversationView.swift in Sources */,
 				D4E12CDDFC60665E4263C91F /* DarkroomModel.swift in Sources */,
 				EFAC81691DC7700A923221C5 /* Ear.swift in Sources */,
 				09CB6004CA89438E0DBE2AE8 /* EditorView.swift in Sources */,
@@ -282,7 +283,6 @@
 				3D0DA98636C7728BF911B0C1 /* PhotosSaver.swift in Sources */,
 				24C6C102F0FE3E0EF2C45DE5 /* Picture.swift in Sources */,
 				D18C0637611CBF42C0EFF15E /* SettingsView.swift in Sources */,
-				C0E613FFEE07EBD2FCAD6DDA /* StepsView.swift in Sources */,
 				485752A173D1128DC2E517FF /* Style.swift in Sources */,
 				61A60513D159DCC16E266918 /* Thumbnail.swift in Sources */,
 			);

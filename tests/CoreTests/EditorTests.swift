@@ -63,6 +63,37 @@ struct EditorTests {
         memory.hear("closer on the house", before: a, after: d, again: true); #expect(memory.earlier().count == 2 && memory.earlier().last == "closer on the house"); #expect(memory.earlier(again: "something else").count == 2)
         for i in 0..<9 { memory.hear("\(i)", before: a, after: a) }; #expect(memory.earlier() == ["4", "5", "6", "7", "8"])
     }
+    /// What you can read back says what really happened: not what it tried, and also what you took back or what failed.
+    @Test func theConversationIsTrue() throws {
+        func job(_ steps: Step...) -> Job { Job(id: "m", frames: [], steps: steps) }
+        func said(_ words: String, _ wishes: Wish...) -> Advice { Advice(wishes: wishes, words: words) }
+        let sky = Step.tune(Tweak(.light, .sky, -70)), less = Step.tune(Tweak(.light, .sky, -45)), start = job(), dark = job(sky); var memory = Memory(note: "darker sky", dark)
+        #expect(memory.turns[0].isNote && memory.turns[0].did(0) == ["Darker sky"] && memory.earlier().isEmpty, "a camera note is there to read, and isn't sent")
+        // "Not that dark" is brighter, though what's left of it is still a darker sky.
+        memory.hear("not that dark", before: dark, after: job(less), said("The sky comes back up.")); #expect(memory.turns[1].did(0) == ["Brighter sky"] && memory.answer() == "The sky comes back up.")
+        // It looked for something level and there was none. Then it saw for itself.
+        memory.hear("level it", shown: true, before: job(less), after: job(.straighten, less), said("I'll level the pier."), seen: Data([1])); #expect(memory.turns[2].did(0) == ["Straight"])
+        memory.missed([.straighten], was: job(.straighten, less), now: job(less), trouble: "Nothing level."); #expect(memory.turns[2].did(0).isEmpty && memory.turns[2].trouble == "Nothing level.")
+        memory.checked(Advice(wishes: [.step(.turn(2))], thought: "It still slopes."), seen: Data([2]), after: job(.turn(2), less), isSettled: true); #expect(memory.turns[2].trouble.isEmpty && memory.turns[2].did(0).isEmpty && memory.turns[2].did(1) == [Step.turn(2).title])
+        memory.undid(to: job(less)); #expect(memory.turns[2].isBack && !memory.turns[1].isBack && memory.answer().isEmpty)
+        // No signal: you can read why, and it isn't sent. With the photo it's still the same request.
+        memory.hear("closer on the boat", before: job(less), after: job(less), nil, trouble: "No signal."); #expect(memory.turns.count == 4 && memory.turns[3].trouble == "No signal." && memory.earlier() == ["not that dark", "level it (then took that back)"])
+        memory.hear("closer on the boat", shown: true, before: job(less), after: job(.closer(.everything, 35), less), said("In on the boat."), again: true); #expect(memory.turns.count == 4 && memory.turns[3].wasShown && memory.turns[3].trouble.isEmpty && memory.earlier().last == "closer on the boat")
+        memory.hear("undo", before: job(.closer(.everything, 35), less), after: job(less), said("", .undo)); #expect(memory.turns[4].did(0) == ["Took that back"]); memory.hear("start over", before: job(less), after: start, said("", .startOver)); #expect(memory.turns[5].did(0) == ["Back to the original"])
+        memory.hear("remove the car", before: start, after: start, said("That I can't take out.", .cannot), trouble: "That I can't take out."); #expect(memory.turns[6].trouble.isEmpty, "said once is enough")
+        // The words all stay, however long you talk. Of the pictures it saw, the last ones.
+        for i in 0..<20 { memory.hear("\(i)", shown: true, before: start, after: start, said("ok"), seen: Data([3])) }; #expect(memory.turns.count == 27 && memory.turns[0].said == "darker sky" && Set(memory.turns.map(\.id)).count == 27 && memory.turns.flatMap(\.looks).count { $0.seen != nil } == 12 && memory.earlier().count == 5)
+        #expect(job(.look(.velvia)).changes(since: job(.xpan, .look(.acros))) == ["Velvia", "Full photo"] && start.changes(since: job(.look(.velvia))) == ["Took off Velvia"] && start.changes(since: job(.turn(-5))) == ["Turned back"])
+    }
+    /// Its last words go along, so "yes, do that" means something. They go to Gemini, whose words they are, and nowhere else. Checking its work it has nothing to say.
+    @Test func answersInWords() async throws {
+        let talk = Talk(earlier: ["darker sky"], answer: "The rocks could come up too."), it = GeminiReader(model: "m", key: "k"), dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
+        let glance = try await GlanceTests().room(dir).glance(at: GlanceTests().photo(dir).heif!)
+        func sent(_ glance: Glance?, _ before: Glance?) throws -> String { String(decoding: try #require(try PhotoEditor.request(["yes, do that"], talk, glance, before: before, from: it).httpBody), as: UTF8.self) }
+        for text in [try sent(nil, nil), try sent(glance, nil)] { #expect(text.contains("The last thing you told them: “The rocks could come up too.”") && text.contains("YOUR WORDS")) }
+        let check = try sent(glance, glance); #expect(!check.contains("The rocks could come up too.”") && !check.contains("YOUR WORDS")); #expect(!talk.text.contains("rocks"), "Apple's model doesn't get it")
+        let answer = try PhotoEditor.read(#"{"tools":[],"words":"It needs nothing."}"#); #expect(answer.words == "It needs nothing." && PhotoEditor.wishes(answer, about: nil).isEmpty)
+    }
     /// Checking its own work it may only put right small things: no other crop, no film, nothing at all when it's good.
     @Test func secondLook() async throws {
         let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
@@ -86,6 +117,12 @@ struct EditorTests {
         let made = try await room.glance(at: next.after, next), plain = try await room.glance(at: twin.heif!, of: twin); #expect(made.showsMore(than: whole) && plain.showsMore(than: whole))
         let wide = dir.appending(path: "wide.heic"); try PhotoFile.write(PhotoFile.open(frame.heif!).cropped(toShare: CGRect(x: 0, y: 0.08, width: 1, height: 0.84)), to: wide, metadata: [:], context: maker.context)
         let cut = try await room.glance(at: wide, of: frame); #expect(level.showsMore(than: cut))
+    }
+    /// Its own words are about your photo, so you read them and the log doesn't get them. What the app says itself is there.
+    @Test func ownWordsStayOutOfTheLog() {
+        let own = Reply(ownWords: "The two people by the boat are lost in the shade.", needsPhoto: true), ours = Reply(text: "That needs at least two photos.")
+        #expect(own.text.contains("boat") && own.needsPhoto); #expect(!own.inLog.isEmpty && !own.text.lowercased().split(separator: " ").filter { $0.count > 3 }.contains { own.inLog.contains($0) }, "\(own.inLog)")
+        #expect(ours.inLog == ours.text && !ours.needsPhoto)
     }
     /// However close you go, enough of the photo is left to look at.
     @Test func neverTooClose() {
