@@ -39,6 +39,8 @@ public struct Developed: Sendable, Identifiable {
     public var choices: [Frame] = []
     /// Where things in the photo went when it was turned and brought closer, in shares from the bottom left. Before the crop to a shape.
     var trail = CGAffineTransform.identity
+    /// Width by height of what it was made from, before any crop or turn. Nil when nothing was done to it.
+    var shape: Double?
     public var id: String { job.id }
     /// The same job, tied to what it was really made from. Made again at full size, it can't turn to a raw that has arrived since.
     public var asSeen: Job {
@@ -336,7 +338,7 @@ public struct Darkroom: Sendable {
         }
 
         var finder = finder, aim = job.placement
-        var idle: [Step] = [], missed: [String] = [], image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene(), found: [String] = [], trail = CGAffineTransform.identity
+        var idle: [Step] = [], missed: [String] = [], image: CIImage, seen = CIImage.empty(), strip: StripChoice?, before = copy, full = copy, scene = Scene(), found: [String] = [], trail = CGAffineTransform.identity, shape: Double?
         do {
             if stitching { image = try await stitch(job, fitting, &warnings, &source) }
             else {
@@ -351,6 +353,7 @@ public struct Darkroom: Sendable {
             }
             if job.film?.isMonochrome == true { image = try Tuning.tone(Self.toning(job), image, scene) }
             if stitching { seen = image }
+            shape = image.extent.width / image.extent.height
             missed = source.missed; idle = (source.lacksGray ? [job.balance].compactMap(\.self) : []) + job.tweaks.filter { source.missing.contains($0.part) }.map(Step.tune)
             // Closer on the eyes, then a strip: the strip is about the eyes too.
             if aim == .automatic, job.steps.contains(where: { if case .closer(.eyes, _) = $0 { true } else { false } }) { aim = .eyes }
@@ -419,7 +422,7 @@ public struct Darkroom: Sendable {
         if stitching, strip == nil { before = after; full = after }
         let e = image.extent
         if quick { onEvent?((["shown \(job.log)", "\(Int(e.width)) x \(Int(e.height)) from \(source.isRaw ? "raw" : "picture")"] + found + warnings.map { "warning: \(job.unnamed($0))" }).joined(separator: " | ")) }
-        return Developed(job: job, frames: stitching ? job.frames : [frame], before: before, full: full, after: after, strip: strip, warnings: warnings + [source.inexact].compactMap(\.self), idle: idle, missed: missed, inexact: source.inexact, isFromRaw: source.isRaw, choices: choices, trail: trail)
+        return Developed(job: job, frames: stitching ? job.frames : [frame], before: before, full: full, after: after, strip: strip, warnings: warnings + [source.inexact].compactMap(\.self), idle: idle, missed: missed, inexact: source.inexact, isFromRaw: source.isRaw, choices: choices, trail: trail, shape: shape)
     }
     private static func count(_ faces: [Scene.Face]) -> String {
         guard let near = faces.map({ max($0.box.width, $0.box.height) }).max() else { return "no faces" }

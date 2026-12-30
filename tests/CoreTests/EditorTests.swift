@@ -78,9 +78,14 @@ struct EditorTests {
     /// You cropped somebody out, showed the rest, and the new crop would have them back in: then it isn't shown again.
     @Test func neverMoreThanYouShowed() async throws {
         let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
-        let maker = GlanceTests(), room = maker.room(dir), frame = try maker.photo(dir), whole = try await room.glance(at: frame.heif!), strip = try await room.develop(Job(id: "a", frames: [frame], steps: [.xpan]), position: 0, quick: true)
+        let maker = GlanceTests(), room = maker.room(dir), frame = try maker.photo(dir), whole = try await room.glance(at: frame.heif!, of: frame), strip = try await room.develop(Job(id: "a", frames: [frame], steps: [.xpan]), position: 0, quick: true)
         let left = try await room.glance(at: strip.after, strip, position: 0), right = try await room.glance(at: strip.after, strip, position: 1), turned = try await room.develop(Job(id: "b", frames: [frame], steps: [.turn(4), .tune(Tweak(.light, .everything, 20))]), quick: true), level = try await room.glance(at: turned.after, turned)
         #expect(!left.showsMore(than: whole) && !left.showsMore(than: left) && !level.showsMore(than: whole) && !whole.showsMore(than: whole)); #expect(right.showsMore(than: left) && whole.showsMore(than: left) && whole.showsMore(than: level))
+        // You showed one shot, and now it's made from another, or from both. Or the camera's JPG was cut to 16:9, and the raw wasn't.
+        let twin = Frame(id: "Another", heif: frame.heif, capturedAt: .now), next = try await room.develop(Job(id: "c", frames: [twin], steps: [.tune(Tweak(.light, .everything, 20))]), quick: true)
+        let made = try await room.glance(at: next.after, next), plain = try await room.glance(at: twin.heif!, of: twin); #expect(made.showsMore(than: whole) && plain.showsMore(than: whole))
+        let wide = dir.appending(path: "wide.heic"); try PhotoFile.write(PhotoFile.open(frame.heif!).cropped(toShare: CGRect(x: 0, y: 0.08, width: 1, height: 0.84)), to: wide, metadata: [:], context: maker.context)
+        let cut = try await room.glance(at: wide, of: frame); #expect(level.showsMore(than: cut))
     }
     /// However close you go, enough of the photo is left to look at.
     @Test func neverTooClose() {

@@ -28,6 +28,8 @@ import Testing
         #expect(asked.count(.raw) == 0 && asked.count(.rawIfHere) == 0 && grey.warnings.isEmpty)          // you chose it, so nothing to fetch and nothing to explain
         let auto = try await room.develop(job(one, film, nil), quick: true), raw = try await room.develop(job(one, film, .raw), quick: true)
         #expect(!grey.isFromRaw && auto.isFromRaw && raw.isFromRaw && auto.after == raw.after && grey.after != raw.after)
+        // An ordinary pair has the same shape, so Gemini may check its work, also when that started from the raw.
+        let first = try await room.glance(at: #require(one[0].heif ?? one[0].jpeg), of: one[0]), checked = try await room.glance(at: raw.after, raw); #expect(!checked.showsMore(than: first))
         #expect(grey.after.lastPathComponent == raw.after.lastPathComponent)          // the name it's saved under says what was done
         let colours = try [grey, raw].map { try colour($0.after) }
         #expect(colours[0] < 1 && colours[1] > 2, "\(colours)")

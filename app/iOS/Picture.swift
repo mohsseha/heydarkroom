@@ -191,7 +191,7 @@ extension DarkroomModel {
         for _ in 0..<2 where !picture.isReady { await develop(picture) }          // what it can't find is left out, and then the picture is made once more
         if picture.isPlain {
             guard let frame = picture.result?.frames.first ?? picture.frames.last, let photo = await room.original(of: frame) else { throw Trouble("That photo isn't here yet. Try again in a moment.") }
-            return try await room.glance(at: photo)
+            return try await room.glance(at: photo, of: frame)
         }
         guard picture.isReady, let made = picture.result else { throw Trouble("That picture isn't ready yet. Try again in a moment.") }
         return try await room.glance(at: made.after, made, position: picture.position)

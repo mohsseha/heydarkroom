@@ -11,10 +11,14 @@ public struct Glance: Sendable {
     let home: CGAffineTransform
     /// What a light meter says about it, in words. Models are poor judges of exact tones.
     var meter = ""
+    /// Which shots it was made from, and the shape they had before any crop. Both stay on the phone.
+    var shots: [String] = [], shape = 0.0
     static let size = 1024.0
 
     /// Is there anything of the photo in it that wasn't in the other? You may have cropped somebody out before you showed it.
+    /// Other shots may have others in them, and a raw can reach further than the JPG next to it.
     public func showsMore(than first: Glance) -> Bool {
+        guard shots == first.shots, abs(shape / first.shape - 1) < 0.02 else { return true }
         let way = home.concatenating(first.home.inverted())
         return [(0.0, 0.0), (0, 1), (1, 0), (1, 1)].contains { let p = CGPoint(x: $0.0, y: $0.1).applying(way); return !CGRect.unit.insetBy(dx: -0.015, dy: -0.015).contains(p) }
     }
@@ -39,7 +43,7 @@ extension Darkroom {
     /// So that light on a thing can follow its outline.
     public func getOutlinesReady() async { let status = await Scene.getReady(); onEvent?("cut-out tool: \(status)") }
     /// `made` is the edit on screen, and `position` where you moved its crop. Without an edit it's the photo itself.
-    @concurrent public func glance(at photo: URL, _ made: Developed? = nil, position: Double? = nil) async throws -> Glance {
+    @concurrent public func glance(at photo: URL, of frame: Frame? = nil, _ made: Developed? = nil, position: Double? = nil) async throws -> Glance {
         var url = photo, window = CGRect.unit, home = CGAffineTransform.identity
         if let made {
             url = made.after; home = made.trail.inverted()
@@ -48,13 +52,14 @@ extension Darkroom {
                 window = CGRect(x: r.minX / size.width, y: 1 - r.maxY / size.height, width: r.width / size.width, height: r.height / size.height); home = CGAffineTransform.into(window).inverted().concatenating(home)
             }
         }
-        let small = PhotoFile.shrink(try PhotoFile.open(url, fitting: Self.quickSize).cropped(toShare: window), to: Glance.size), jpeg = NSMutableData()
+        let picture = try PhotoFile.open(url, fitting: Self.quickSize), small = PhotoFile.shrink(picture.cropped(toShare: window), to: Glance.size), jpeg = NSMutableData()
+        let shots = made?.frames.map { made!.isFromRaw && $0.versions?.isEdited == true ? $0.id + " as shot" : $0.id } ?? [frame?.id ?? "unknown"]          // you may have cropped it in Photos since
         // Drawn into bare pixels first: Core Image would hand on where and when it was taken.
         guard let pixels = context.createCGImage(small, from: small.extent.integral, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!),
               let out = CGImageDestinationCreateWithData(jpeg, UTType.jpeg.identifier as CFString, 1, nil) else { throw DarkroomError.unreadable("This picture") }
         CGImageDestinationAddImage(out, pixels, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         guard CGImageDestinationFinalize(out) else { throw DarkroomError.unreadable("This picture") }
-        return Glance(jpeg: jpeg as Data, home: home, meter: LightMeter.read(pixels))
+        return Glance(jpeg: jpeg as Data, home: home, meter: LightMeter.read(pixels), shots: shots, shape: made?.shape ?? picture.extent.width / picture.extent.height)
     }
 }
 
