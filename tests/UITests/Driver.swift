@@ -2,12 +2,15 @@ import XCTest
 
 /// Everything the tests know about the screens, in one place. Simulator only: they save into Photos.
 @MainActor class AppCase: XCTestCase {
-    let app = XCUIApplication()
+    let app = XCUIApplication(bundleIdentifier: "ai.chbird.heydarkroom")          // by name, so the tests also run without Xcode
     /// The made-up pictures, unless a test brings its own. Without this the app opens the simulator's Photos.
     var arguments: [String] { ["-samples", "YES"] }
     override func setUp() async throws { continueAfterFailure = false; app.launchArguments = arguments; XCUIDevice.shared.orientation = .portrait; app.launch() }
 
-    func keep(_ name: String) { let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); shot.name = name; shot.lifetime = .keepAlways; add(shot) }
+    func keep(_ name: String) {
+        let picture = XCUIScreen.main.screenshot(), shot = XCTAttachment(screenshot: picture); shot.name = name; shot.lifetime = .keepAlways; add(shot)
+        if let folder = ProcessInfo.processInfo.environment["SHOTS"] { try? picture.pngRepresentation.write(to: URL(filePath: folder).appending(path: "\(Int(Date.now.timeIntervalSince1970 * 1000))_\(name.replacing("/", with: "-")).png")) }
+    }
     func text(_ part: String) -> XCUIElement { app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", part)).firstMatch }
     func button(_ start: String) -> XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch }
     func photo(_ start: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "photo-" + start)).firstMatch }

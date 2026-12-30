@@ -106,7 +106,7 @@ extension Film {
 /// A thing in the photo that a model pointed at: its box, in shares of the photo as it was taken, from the bottom left. And what to call it.
 public struct Spot: Hashable, Codable, Sendable {
     public var x: Double, y: Double, width: Double, height: Double, name: String
-    init(_ box: CGRect, _ name: String) { x = box.minX; y = box.minY; width = box.width; height = box.height; self.name = name }
+    public init(_ box: CGRect, _ name: String) { x = box.minX; y = box.minY; width = box.width; height = box.height; self.name = name }
     var box: CGRect { CGRect(x: x, y: y, width: width, height: height) }
 }
 
@@ -114,6 +114,8 @@ public enum Step: Hashable, Codable, Sendable {
     case pickEyes, stitch, xpan, look(Film)
     /// Straighten goes by the horizon, levelEyes by the eyes: both measure how far to turn. Turn is by hand, in degrees, clockwise.
     case straighten, levelEyes, turn(Double), mirror, closer(Tweak.Part, Int), closeOn(Spot, Int), crop(Crop), tune(Tweak)
+    /// Takes a color cast out, by something that should be gray or white: what a model pointed at, or what's nearly gray already.
+    case balance(Spot?)
 
     public var title: String {
         switch self {
@@ -129,12 +131,13 @@ public enum Step: Hashable, Codable, Sendable {
         case .closeOn(let spot, _): "Closer on the \(spot.name)"
         case .crop(let shape): shape.title
         case .tune(let tweak): tweak.title
+        case .balance: "White balance"
         }
     }
     /// The title with its number, for the log and the command line: "Turned -4".
-    public var inDetail: String { switch self { case .tune(let tweak): "\(title) \(tweak.amount)"; case .turn(let degrees): "Turned \(Int(degrees))"; case .closer(_, let amount), .closeOn(_, let amount): "\(title) \(amount)"; default: title } }
+    public var inDetail: String { switch self { case .tune(let tweak): "\(title) \(tweak.amount)"; case .turn(let degrees): "Turned \(degrees.formatted(.number.precision(.fractionLength(0...1)).locale(Locale(identifier: "en_US_POSIX"))))"; case .closer(_, let amount), .closeOn(_, let amount): "\(title) \(amount)"; case .balance(let spot?): "\(title) by the \(spot.name)"; default: title } }
     /// As it's written in the name of a finished picture, where a hyphen stands between two steps: "TriX".
-    var fileName: String { switch self { case .tune: "Tuned"; case .closer, .closeOn: "Closer"; case .crop(let shape): shape == .square ? "Square" : "Crop"; default: title.filter { $0.isLetter || $0.isNumber } } }
+    var fileName: String { switch self { case .tune, .balance: "Tuned"; case .closer, .closeOn: "Closer"; case .crop(let shape): shape == .square ? "Square" : "Crop"; default: title.filter { $0.isLetter || $0.isNumber } } }
     /// Moves things in the photo before it's cropped to a shape.
     var isMove: Bool { switch self { case .straighten, .levelEyes, .turn, .mirror, .closer, .closeOn: true; default: false } }
     /// Level by what's in the photo, or turned by hand.
@@ -142,10 +145,10 @@ public enum Step: Hashable, Codable, Sendable {
     public var isTurning: Bool { if case .turn = self { true } else { isLeveling } }
     public var isCloser: Bool { switch self { case .closer, .closeOn: true; default: false } }
     /// Changes the photo in a way its file name doesn't tell.
-    public var hasDetails: Bool { switch self { case .tune: true; default: isMove } }
+    public var hasDetails: Bool { switch self { case .tune, .balance: true; default: isMove } }
     /// The work always happens in this order, whatever order it was said in.
     var order: Int {
-        switch self { case .pickEyes: 0; case .stitch: 1; case .straighten, .levelEyes: 2; case .turn: 3; case .mirror: 4; case .closer, .closeOn: 5; case .xpan, .crop: 6; case .tune: 7; case .look: 8 }
+        switch self { case .pickEyes: 0; case .stitch: 1; case .straighten, .levelEyes: 2; case .turn: 3; case .mirror: 4; case .closer, .closeOn: 5; case .xpan, .crop: 6; case .balance: 7; case .tune: 8; case .look: 9 }
     }
 }
 
@@ -177,7 +180,7 @@ public struct Job: Identifiable, Hashable, Sendable, Codable {
         switch start { case .picture: false; case .raw: frames.allSatisfy { $0.raw != nil }; case nil: frames.allSatisfy(\.prefersRaw) }
     }
     /// So does turning a knob: the raw has more light and color to work with.
-    public func startsFromRaw(_ frames: [Frame]) -> Bool { (film != nil || !tweaks.isEmpty || start == .raw) && filmsStartFromRaw(frames) }
+    public func startsFromRaw(_ frames: [Frame]) -> Bool { (film != nil || !tweaks.isEmpty || balance != nil || start == .raw) && filmsStartFromRaw(frames) }
     /// Whether this picture is to be made from the raws.
     public var startsFromRaw: Bool { startsFromRaw(frames) }
 

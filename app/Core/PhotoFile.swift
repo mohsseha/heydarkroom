@@ -30,6 +30,12 @@ public enum PhotoFile {
         guard let image, !image.extent.isEmpty, !image.extent.isInfinite else { throw DarkroomError.unreadable(url.lastPathComponent) }
         return shrink(image.transformed(by: .init(translationX: -image.extent.minX, y: -image.extent.minY)), to: fitting)
     }
+    /// How many pixels it has, without opening the picture. Zero if it can't tell.
+    static func size(_ url: URL) -> CGSize {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Double, let h = props[kCGImagePropertyPixelHeight] as? Double else { return .zero }
+        return CGSize(width: w, height: h)
+    }
     static func isRaw(_ url: URL) -> Bool { UTType(filenameExtension: url.pathExtension)?.conforms(to: .rawImage) == true }
     static func shrink(_ image: CIImage, to longest: Double?) -> CIImage {
         guard let longest, case let scale = longest / max(image.extent.width, image.extent.height), scale < 1 else { return image }

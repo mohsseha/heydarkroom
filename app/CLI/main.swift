@@ -31,6 +31,13 @@ struct FolderSaver: ResultSaver {
 struct NoSpeech: Transcriber { func transcribe(_ clip: URL) async throws -> [String] { throw SpeechTrouble.modelMissing } }
 let args = Array(CommandLine.arguments.dropFirst())
 func value(_ flag: String) -> String? { args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } }
+/// "light sky -35; straighten; square; velvia; balance"
+func steps(_ text: String) -> [Step] {
+    text.split(separator: ";").compactMap { let w = $0.split(separator: " ").map(String.init)
+        if let knob = Tweak.Knob(rawValue: w[0]), w.count == 7 { let b = w[3...].map { Double($0)! / 1000 }; return .tune(Tweak(knob, Tweak.Part(rawValue: w[1])!, Int(w[2])!, at: Spot(CGRect(x: b[1], y: 1 - b[2], width: b[3] - b[1], height: b[2] - b[0]), "it"))) }          // with its box, as a model gives it
+        if let knob = Tweak.Knob(rawValue: w[0]) { return .tune(Tweak(knob, Tweak.Part(rawValue: w[1])!, Int(w[2])!)) }
+        return w[0] == "balance" ? .balance(nil) : w[0] == "straighten" ? .straighten : w[0] == "eyes" ? .levelEyes : w[0] == "mirror" ? .mirror : w[0] == "closer" ? .closer(Tweak.Part(rawValue: w[1])!, Int(w[2])!) : w[0] == "turn" ? .turn(Double(w[1])!) : w[0] == "xpan" ? .xpan : Crop(rawValue: w[0]).map(Step.crop) ?? Film(rawValue: w[0]).map(Step.look) }.inOrder
+}
 guard args.count >= 2 else { print("usage: heydarkroom fixture|notes|run <folder> [--out <folder>] [--scripted]"); exit(2) }
 let card = URL(filePath: args[1])
 
@@ -47,12 +54,12 @@ do {
         }
         exit(0)
     }
-    if args[0] == "wishes" {          // requests, one a line, with what each should take: tests/edits.tsv. --every 4 --from 0 does a quarter of them
+    if args[0] == "wishes" {          // requests, one a line, with what each should take: tests/edits.tsv. Then what's done already, and what was said before (tests/followups.tsv). --every 4 --from 0 does a quarter of them
         let key = args.contains("--gemini") ? ProcessInfo.processInfo.environment["GEMINI_API_KEY"] : nil, every = Int(value("--every") ?? "1")!, from = Int(value("--from") ?? "0")!; var good = 0, count = 0
         var room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: URL(filePath: NSTemporaryDirectory()).appending(path: "wishes.json")), work: URL(filePath: NSTemporaryDirectory()))
         if args.contains("--log") { room.onEvent = { print("  " + $0) } }
         for (i, line) in try String(contentsOf: card, encoding: .utf8).split(separator: "\n").filter({ !$0.hasPrefix("#") }).enumerated() where i % every == from {
-            let part = line.split(separator: "\t").map(String.init), heard = value("--clips") == nil ? [part[0]] : (try? await AppleTranscriber.forEdits.transcribe(URL(filePath: value("--clips")!).appending(path: "\(i).m4a"))) ?? [], began = Date.now, got = (try? await room.wishes(heard, gemini: key, debug: args.contains("--debug") ? ProcessInfo.processInfo.environment["GEMINI_API_KEY"] : nil)) ?? []
+            let part = line.split(separator: "\t").map(String.init), heard = value("--clips") == nil ? [part[0]] : (try? await AppleTranscriber.forEdits.transcribe(URL(filePath: value("--clips")!).appending(path: "\(i).m4a"))) ?? [], began = Date.now, talk = Talk(earlier: part.count > 3 ? part[3].split(separator: "|").map(String.init) : [], done: part.count > 2 ? Job(id: "t", frames: [], steps: steps(part[2])) : nil), got = (try? await room.wishes(heard, talk, gemini: key, by: value("--model") ?? GeminiModel.light.rawValue, debug: args.contains("--debug") ? ProcessInfo.processInfo.environment["GEMINI_API_KEY"] : nil)) ?? []
             let words = got.map(\.inDetail)
             // Each part finds its own tool, and nothing may be left over.
             var left = words, isRight = part.count < 2; let wanted = part.count < 2 ? [] : part[1].split(separator: ";").map(String.init), extra = wanted.filter { $0 == "?" }.count
@@ -63,28 +70,53 @@ do {
         if args.contains("--debug") { try await Task.sleep(for: .seconds(8)) }          // the other one may still be thinking
         print("\(good) of \(count)"); exit(0)
     }
-    if args[0] == "see", let out = value("--out") {          // photos and what you say about them, one a line: photo, words, where it should point ("0.45 0.47", from the top left). Blind and seeing, side by side
-        let key = ProcessInfo.processInfo.environment["GEMINI_API_KEY"] ?? "", model = value("--model") ?? "gemini-3.5-flash-lite", every = Int(value("--every") ?? "1")!, from = Int(value("--from") ?? "0")!, blind = args.contains("--blind")
+    if args[0] == "see", let out = value("--out") {          // photos and what you say about them, one a line: photo, words, where it should point ("0.45 0.47", from the top left). --looks 3: it checks its own work, and every round is kept
+        let key = ProcessInfo.processInfo.environment["GEMINI_API_KEY"] ?? "", model = value("--model") ?? GeminiModel.light.rawValue, every = Int(value("--every") ?? "1")!, from = Int(value("--from") ?? "0")!, looks = Int(value("--looks") ?? "1")!, blind = args.contains("--blind")
         let shelf = FilmShelf(folder: FileManager.default.temporaryDirectory.appending(path: "heydarkroom-edit-films")); if shelf.available.isEmpty, let films = value("--films") { try shelf.import(from: URL(filePath: films)) }
         let work = FileManager.default.temporaryDirectory.appending(path: "heydarkroom-see-\(UUID().uuidString)"); var room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: work.appending(path: "l.json")), work: work, shelf: shelf); defer { try? FileManager.default.removeItem(at: work) }
-        room.onEvent = { if $0.contains(" said, in") || $0.contains("failed") { print("   " + $0) } }; try FileManager.default.createDirectory(at: URL(filePath: out), withIntermediateDirectories: true)
+        room.onEvent = { if $0.contains("failed") { print("   " + $0) } }; try FileManager.default.createDirectory(at: URL(filePath: out), withIntermediateDirectories: true)
         for (i, line) in try String(contentsOf: card, encoding: .utf8).split(separator: "\n").filter({ !$0.hasPrefix("#") }).enumerated() where i % every == from {
-            let part = line.split(separator: "\t").map(String.init), photo = URL(filePath: part[0]); var job = Job(id: "see-\(i)", frames: [Frame(id: "see-\(i)", jpeg: photo, capturedAt: .now)], steps: [])
+            let part = line.split(separator: "\t").map(String.init), photo = URL(filePath: part[0]), isRaw = ["ARW", "DNG", "NEF", "CR2", "RAF"].contains(photo.pathExtension.uppercased()); var frame = Frame(id: "see-\(i)", capturedAt: .now); if isRaw { frame.raw = photo } else { frame.jpeg = photo }
+            func keep(_ file: URL, _ round: Int) throws { let to = URL(filePath: out).appending(path: String(format: "%02d-%d.jpg", i, round)); try? FileManager.default.removeItem(at: to); try CIContext().writeJPEGRepresentation(of: PhotoFile.open(file, fitting: 1200), to: to, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) }
+            var job = Job(id: "see-\(i)", frames: [frame], steps: []); if isRaw { job.start = .raw }
             print("\(i)  \(photo.lastPathComponent)  “\(part[1])”")
             do {
-                let glance = try await room.glance(at: photo), wishes = try await room.wishes([part[1]], gemini: key, showing: blind ? nil : glance, by: model); job.take(wishes)
-                let pointed = job.steps.compactMap { if case .closeOn(let spot, _) = $0 { spot } else { nil } }.first ?? job.held, want = part.count > 2 ? part[2].split(separator: " ").compactMap { Double($0) } : []
-                if want.count == 2 { print("   \(pointed.map { $0.x < want[0] && $0.x + $0.width > want[0] && 1 - $0.y - $0.height < want[1] && 1 - $0.y > want[1] ? "RIGHT" : "WRONG" } ?? "NOTHING")") }
-                let made = try await room.develop(job, quick: true); print("   \(job.steps.map(\.inDetail).joined(separator: ", ")) \(made.warnings.joined(separator: " "))")
-                let to = URL(filePath: out).appending(path: String(format: "%02d.heic", i)); try? FileManager.default.removeItem(at: to); try FileManager.default.copyItem(at: made.after, to: to)
+                var made = isRaw ? try await room.develop(job, quick: true) : nil; let first = made?.after ?? photo; try keep(first, 0)
+                let before = try await room.glance(at: first, made); var advice = try await room.advice([part[1]], gemini: key, showing: blind ? nil : before, by: model), round = 1
+                while true {
+                    print("   \(round): “\(advice.thought)” \(advice.result)  \(advice.tools.isEmpty ? "good as it is" : advice.tools)  \(String(format: "%.1f", advice.seconds)) s"); if advice.wishes.isEmpty { break }
+                    job.take(advice.wishes); made = try await room.develop(job, quick: true); try keep(made!.after, round)
+                    if round == 1 {
+                        let pointed = job.steps.compactMap { if case .closeOn(let spot, _) = $0 { spot } else { nil } }.first ?? job.held, want = part.count > 2 ? part[2].split(separator: " ").compactMap { Double($0) } : []
+                        if want.count == 2 { print("   \(pointed.map { $0.x < want[0] && $0.x + $0.width > want[0] && 1 - $0.y - $0.height < want[1] && 1 - $0.y > want[1] ? "RIGHT" : "WRONG" } ?? "NOTHING")") }
+                    }
+                    guard round < looks, round > 1 || advice.isWorthALook else { break }
+                    advice = try await room.check([part[1]], Talk(done: job), gemini: key, was: before, now: room.glance(at: made!.after, made), by: value("--second") ?? model); round += 1
+                }
+                print("   = \(job.steps.map(\.inDetail).joined(separator: ", ")) \(made?.warnings.joined(separator: " ") ?? "")")
+            } catch { print("   ! \(error.localizedDescription)") }
+        }
+        exit(0)
+    }
+    if args[0] == "judge", let out = value("--out") {          // tests/checks.tsv: does it see when an edit went wrong, and does it make it better?
+        let key = ProcessInfo.processInfo.environment["GEMINI_API_KEY"] ?? "", model = value("--model") ?? GeminiModel.light.rawValue, every = Int(value("--every") ?? "1")!, from = Int(value("--from") ?? "0")!
+        let shelf = FilmShelf(folder: FileManager.default.temporaryDirectory.appending(path: "heydarkroom-edit-films")), work = FileManager.default.temporaryDirectory.appending(path: "heydarkroom-judge-\(UUID().uuidString)"), room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: work.appending(path: "l.json")), work: work, shelf: shelf); defer { try? FileManager.default.removeItem(at: work) }
+        try FileManager.default.createDirectory(at: URL(filePath: out), withIntermediateDirectories: true)
+        for (i, line) in try String(contentsOf: card, encoding: .utf8).split(separator: "\n").filter({ !$0.hasPrefix("#") }).enumerated() where i % every == from {
+            let part = line.split(separator: "\t").map(String.init), photo = URL(filePath: part[0]); var job = Job(id: "judge-\(i)", frames: [Frame(id: "judge-\(i)", jpeg: photo, capturedAt: .now)], steps: steps(part[2]))
+            func keep(_ file: URL, _ round: Int) throws { let to = URL(filePath: out).appending(path: String(format: "%02d-%d.jpg", i, round)); try? FileManager.default.removeItem(at: to); try CIContext().writeJPEGRepresentation(of: PhotoFile.open(file, fitting: 1200), to: to, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!) }
+            print("\(i)  \(photo.lastPathComponent)  “\(part[1])”")
+            do {
+                let made = try await room.develop(job, quick: true); try keep(photo, 0); try keep(made.after, 1)
+                let advice = try await room.check([part[1]], Talk(done: job), gemini: key, was: room.glance(at: photo), now: room.glance(at: made.after, made), by: model)
+                print("   \(part[3].split(separator: "|").contains(Substring(advice.result)) ? "RIGHT" : "WRONG") \(part[2]) -> \(advice.result)  “\(advice.thought)”  \(advice.wishes.map(\.inDetail).joined(separator: ", "))  \(String(format: "%.1f", advice.seconds)) s")
+                if !advice.wishes.isEmpty { job.take(advice.wishes); let better = try await room.develop(job, quick: true); try keep(better.after, 2) }
             } catch { print("   ! \(error.localizedDescription)") }
         }
         exit(0)
     }
     if args[0] == "edit", let out = value("--out") {          // "light sky -35; straighten; square; velvia" on one or more photos
-        let steps: [Step] = args[1].split(separator: ";").compactMap { let w = $0.split(separator: " ").map(String.init)
-            if let knob = Tweak.Knob(rawValue: w[0]) { return .tune(Tweak(knob, Tweak.Part(rawValue: w[1])!, Int(w[2])!)) }
-            return w[0] == "straighten" ? .straighten : w[0] == "eyes" ? .levelEyes : w[0] == "mirror" ? .mirror : w[0] == "closer" ? .closer(Tweak.Part(rawValue: w[1])!, Int(w[2])!) : w[0] == "turn" ? .turn(Double(w[1])!) : w[0] == "xpan" ? .xpan : Crop(rawValue: w[0]).map(Step.crop) ?? Film(rawValue: w[0]).map(Step.look) }.inOrder
+        let steps = steps(args[1])
         let shelf = FilmShelf(folder: FileManager.default.temporaryDirectory.appending(path: "heydarkroom-edit-films")); if shelf.available.isEmpty, let films = value("--films") { try shelf.import(from: URL(filePath: films)) }
         let work = FileManager.default.temporaryDirectory.appending(path: "heydarkroom-edit-\(UUID().uuidString)"), room = Darkroom(transcriber: NoSpeech(), ledger: Ledger(file: work.appending(path: "l.json")), work: work, shelf: shelf)
         defer { try? FileManager.default.removeItem(at: work) }

@@ -10,13 +10,17 @@ struct SettingsView: View {
     @State private var backup = Backup.chosen
     @AppStorage(PhotoLibrary.fillsPlaces) private var fillsPlaces = true
     @AppStorage(Listener.debugs) private var debugs = false
+    @State private var eye = GeminiModel.chosen
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     ForEach(Listener.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: listener == choice) { listener = choice } }
-                } header: { Text("When you say what to do") } footer: { Text("Gemini understands more. “Say it” sends only your words. “Say it + photo” and “Show it” send the photo on screen too: small, without its name, date or place. Without a signal, the phone does “Say it” by itself.") }
+                } header: { Text("When you say what to do") } footer: { Text("“Say it” sends what you've said about this photo and done to it, never the photo. “Say it + photo” sends a small copy too, then the result, so Gemini can check its own work.") }
+                if listener == .gemini {
+                    Section { ForEach(GeminiModel.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: eye == choice) { eye = choice } } } header: { Text("Who looks at a photo you show") }
+                }
                 if listener == .gemini { KeySection(company: .gemini, model: backup.company == .gemini ? backup : .geminiLight) }
                 Section {
                     ForEach(Backup.allCases, id: \.self) { choice in row(choice.title, choice.detail, isOn: backup == choice) { backup = choice } }
@@ -28,7 +32,7 @@ struct SettingsView: View {
                     Text("Worked out on this phone, from other photos you took around the same time.")
                 }
                 Section { Toggle("Debug", isOn: $debugs).tint(Color.safelight) } footer: {
-                    Text("Asks both Gemini and Apple what you meant, so your words go to Google even if you picked Apple. Both answers are written down on this phone. You still get the one you picked.")
+                    Text("Asks both Gemini and Apple what you meant, so what you say and what you've done to the photo go to Google even if you picked Apple. Both answers are written down on this phone. You still get the one you picked. While you edit, a Steps button shows each look it took: what it saw, what it thought and what it did.")
                 }
                 if debugs, listener != .gemini, backup.company != .gemini { KeySection(company: .gemini, model: .geminiLight) }
             }
@@ -37,6 +41,7 @@ struct SettingsView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() }.tint(.white) } }
             .onChange(of: backup) { Backup.chosen = backup; model.useBackup() }
             .onChange(of: listener) { Listener.chosen = listener }
+            .onChange(of: eye) { GeminiModel.chosen = eye }
         }
     }
     private func row(_ title: String, _ detail: String, isOn: Bool, choose: @escaping () -> Void) -> some View {
@@ -96,6 +101,15 @@ extension Listener {
     var detail: String { self == .apple ? "On this phone, free" : "Gets your words, and what you show it" }
 }
 
+extension GeminiModel {
+    /// Who looks at a photo you show. Words alone are easy, and go to the quickest.
+    static var chosen: GeminiModel {
+        get { UserDefaults.standard.string(forKey: "eye").flatMap(GeminiModel.init) ?? .middle }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: "eye") }
+    }
+    var detail: String { switch self { case .light: "Quickest"; case .middle: "A better eye"; case .heavy: "The strongest, and the slowest" } }
+}
+
 extension Backup {
     static var chosen: Backup {
         get { UserDefaults.standard.string(forKey: "backup").flatMap(Backup.init) ?? .none }
@@ -107,7 +121,9 @@ extension Backup {
         switch self {
         case .none: "Notes stay on the phone"
         case .claudeLight, .geminiLight: "Quick and cheap"
-        case .claudeHeavy, .geminiHeavy: "Smarter, slower"
+        case .geminiMiddle: "Smarter"
+        case .claudeHeavy: "Smarter, slower"
+        case .geminiHeavy: "The strongest, and the slowest"
         }
     }
 }

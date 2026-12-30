@@ -5,24 +5,40 @@ import Foundation
 // Gemini, gets exactly these, and can only answer with these.
 
 /// One knob, turned on one part of the photo. "Make the sky darker" is light, on the sky, below 0. In black and white, light on
-/// a single color does what a colored filter on the lens did.
+/// a single color does what a colored filter on the lens did. Red, green and blue are the light itself, as on an enlarger's color head.
 public struct Tweak: Hashable, Codable, Sendable {
-    public enum Knob: String, CaseIterable, Codable, Sendable { case light, contrast, warmth, color }
+    public enum Knob: String, CaseIterable, Codable, Sendable { case light, contrast, warmth, color, red, green, blue }
     public enum Part: String, CaseIterable, Codable, Sendable {
         case everything, sky, ground, people, shadows, highlights, reds, oranges, yellows, greens, blues, purples, face, eyes, background
+        /// What a model that saw the photo pointed at, and all that's around it: dodging and burning.
+        case thing, around
         /// Has to be found in the picture first.
         var isPlace: Bool { [.sky, .ground, .people, .face, .eyes, .background].contains(self) }
     }
     public var knob: Knob, part: Part
     /// -100...100. A little is 15, a lot is 70.
     public var amount: Int
-    public init(_ knob: Knob, _ part: Part, _ amount: Int) { self.knob = knob; self.part = part; self.amount = min(max(amount, -100), 100) }
+    /// For `thing` and `around`: where it is.
+    public var spot: Spot?
+    public init(_ knob: Knob, _ part: Part, _ amount: Int, at spot: Spot? = nil) { self.knob = knob; self.part = part; self.amount = min(max(amount, -100), 100); self.spot = spot }
+    var needsLook: Bool { part.isPlace || spot != nil }
+    /// The same knob on the same part. A thing pointed at twice never has quite the same box.
+    func isSame(as other: Tweak) -> Bool {
+        guard knob == other.knob, part == other.part else { return false }
+        guard let a = spot?.box, let b = other.spot?.box else { return spot == nil && other.spot == nil }
+        let both = a.intersection(b); return !both.isNull && both.width * both.height > 0.5 * min(a.width * a.height, b.width * b.height)
+    }
 
     /// "Darker sky", "Warmer", "Paler reds"
     public var title: String {
-        let up = amount > 0, word = switch knob { case .light: up ? "Brighter" : "Darker"; case .contrast: up ? "More contrast" : "Softer"; case .warmth: up ? "Warmer" : "Cooler"; case .color: up ? "Stronger" : "Paler" }
-        if part == .everything { return knob == .color ? word + " colors" : word }
-        return knob == .contrast && up ? "More contrast in the \(part.rawValue)" : "\(word) \(part.rawValue)"
+        let up = amount > 0, word = switch knob { case .light: up ? "Brighter" : "Darker"; case .contrast: up ? "More contrast" : "Softer"; case .warmth: up ? "Warmer" : "Cooler"; case .color: up ? "Stronger" : "Paler"; case .red, .green, .blue: "\(up ? "More" : "Less") \(knob.rawValue)" }
+        let isLong = [.red, .green, .blue].contains(knob) || (knob == .contrast && up), thing = spot?.name ?? "it"
+        switch part {
+        case .everything: return knob == .color ? word + " colors" : word
+        case .thing: return isLong ? "\(word) on the \(thing)" : "\(word) \(thing)"
+        case .around: return "\(word) around the \(thing)"
+        default: return isLong ? "\(word) in the \(part.rawValue)" : "\(word) \(part.rawValue)"
+        }
     }
 }
 
@@ -64,13 +80,14 @@ extension Job {
     /// The crop, if there is one.
     public var shape: Crop? { steps.lazy.compactMap { switch $0 { case .xpan: .xpan; case .crop(let shape): shape; default: nil } }.last }
     public var tweaks: [Tweak] { steps.compactMap { if case .tune(let tweak) = $0 { tweak } else { nil } } }
+    var balance: Step? { steps.first { if case .balance = $0 { true } else { false } } }
 
     /// Adds to the edit instead of starting over: another film or crop takes the place of the last, and a knob turned again turns further.
     public mutating func take(_ wishes: [Wish]) {
         for wish in wishes {
             switch wish {
             case .step(.tune(let tweak)):
-                let before = tweaks.first { $0.knob == tweak.knob && $0.part == tweak.part }, total = Tweak(tweak.knob, tweak.part, (before?.amount ?? 0) + tweak.amount)
+                let before = tweaks.first { $0.isSame(as: tweak) }, total = Tweak(tweak.knob, tweak.part, (before?.amount ?? 0) + tweak.amount, at: before?.spot ?? tweak.spot)
                 let at = before.flatMap { steps.firstIndex(of: .tune($0)) }
                 if let at { if total.amount == 0 { steps.remove(at: at) } else { steps[at] = .tune(total) } } else if tweak.amount != 0 { steps.append(.tune(tweak)) }
             case .step(.straighten), .step(.levelEyes):
@@ -78,6 +95,10 @@ extension Job {
                 guard case .step(let step) = wish else { break }
                 let turns = steps.compactMap { if case .turn(let degrees) = $0 { degrees } else { nil } }, sides = step == .levelEyes ? 0 : ((turns.first ?? 0) / 90).rounded() * 90
                 steps.removeAll { $0.order == step.order || $0.order == Step.turn(0).order }; steps.append(step); if sides != 0 { steps.append(.turn(sides)) }
+            case .step(.balance):
+                // Measured afresh, on the light as it was. So the tints you gave the whole photo before go.
+                guard case .step(let step) = wish else { break }
+                steps.removeAll { if case .balance = $0 { true } else if case .tune(let tweak) = $0 { tweak.part == .everything && [.warmth, .red, .green, .blue].contains(tweak.knob) } else { false } }; steps.append(step)
             case .step(.mirror): if let at = steps.firstIndex(of: .mirror) { steps.remove(at: at) } else { steps.append(.mirror) }
             case .step(.closer(.everything, let amount)) where steps.contains(where: { if case .closeOn = $0 { true } else { false } }):
                 steps = steps.map { if case .closeOn(let spot, let before) = $0 { .closeOn(spot, min(before + amount, 100)) } else { $0 } }          // closer still, on the same thing

@@ -1,6 +1,6 @@
 test_photos/paintings/aic_28849.jpg	focus on the woman and make it artistic	0.45 0.47
 test_photos/paintings/aic_27764.jpg	zoom in on the lady in the white dress	0.385 0.72
-test_photos/paintings/aic_27764.jpg	crop it square around the red dress	0.75 0.72
+test_photos/paintings/aic_27764.jpg	crop it square around the woman in the red jacket	0.75 0.72
 test_photos/paintings/aic_81540.jpg	get closer to the sailboat on the left	0.13 0.25
 test_photos/paintings/aic_5848.jpg	focus on the guy sitting there	0.565 0.8
 test_photos/loose_samples/08_boat.jpg	focus on the man in the orange shirt	0.51 0.43

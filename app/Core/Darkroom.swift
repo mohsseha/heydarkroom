@@ -317,7 +317,9 @@ public struct Darkroom: Sendable {
         let stitching = job.steps.contains(.stitch)
         if job.start == .raw, !job.startsFromRaw { throw DarkroomError.badRaw }
         try await bring(job.frames, raws: stitching ? job.startsFromRaw ? job.frames : [] : job.frames.filter { job.startsFromRaw([$0]) }, isNeeded: job.start == .raw)
-        let fitting = quick ? Self.quickSize : nil, label = quick ? "-quick" : ""
+        // Going closer throws pixels away, so there it starts from a bigger picture, or the screen would show a blur.
+        let isNear = !stitching && job.steps.contains { if case .closer = $0 { true } else if case .closeOn = $0 { true } else { false } }
+        let fitting = quick ? isNear ? 2 * Self.quickSize : Self.quickSize : nil, label = quick ? "-quick" : ""
         var warnings: [String] = [], source = Source(), choices: [Frame] = [], best = chosen ?? job.frames.last
         if job.steps.contains(.pickEyes), chosen == nil {
             var ranked: [(frame: Frame, report: EyeReport)] = []
@@ -338,17 +340,18 @@ public struct Darkroom: Sendable {
         do {
             if stitching { image = try await stitch(job, fitting, &warnings, &source) }
             else {
-                if job.tweaks.contains(where: \.part.isPlace) || job.steps.contains(where: \.isMove) {
+                if job.tweaks.contains(where: \.needsLook) || job.steps.contains(where: \.isMove) || job.balance != nil {
                     // Things are looked for in the camera's own picture, whatever it's made from. But a raw shows more than a picture you cropped since.
                     if job.startsFromRaw([frame]), hasRaw(frame), frame.versions?.isEdited == true { var asShot = job, unused = Source(); asShot.steps = []; asShot.start = .raw; seen = try plain(frame, copy, asShot, Scene.size, Scene(), &unused) }
                     else { seen = try PhotoFile.open(copy, fitting: Scene.size) }
                 }
-                if job.tweaks.contains(where: \.part.isPlace) { scene = await Scene.look(at: seen, for: job.tweaks, context: context); source.lacks(scene) }
+                if job.tweaks.contains(where: \.needsLook) { scene = await Scene.look(at: seen, for: job.tweaks, context: context); found += scene.how; source.lacks(scene) }
+                scene.weigh(job.balance, in: seen, context); source.lacks(gray: scene, job.balance)
                 if let film = job.film { image = try look(film, frame, job, fitting, scene, &source) } else { image = try plain(frame, copy, job, fitting, scene, &source) }
             }
-            if job.film?.isMonochrome == true { image = try Tuning.tone(Self.toning(job), image) }
+            if job.film?.isMonochrome == true { image = try Tuning.tone(Self.toning(job), image, scene) }
             if stitching { seen = image }
-            missed = source.missed; idle = job.tweaks.filter { source.missing.contains($0.part) }.map(Step.tune)
+            missed = source.missed; idle = (source.lacksGray ? [job.balance].compactMap(\.self) : []) + job.tweaks.filter { source.missing.contains($0.part) }.map(Step.tune)
             // Closer on the eyes, then a strip: the strip is about the eyes too.
             if aim == .automatic, job.steps.contains(where: { if case .closer(.eyes, _) = $0 { true } else { false } }) { aim = .eyes }
             for step in job.steps where step.isMove {
@@ -366,20 +369,21 @@ public struct Darkroom: Sendable {
                 case .closer(let part, let amount):
                     let faces = await Scene.faces(in: seen, context: context), box = Scene.box(of: part, faces); found.append(Self.count(faces))
                     if part != .everything, box == nil { isMissing("Couldn't find \(part == .eyes ? "any eyes" : "a face").") }
-                    else { let window = Scene.window(on: box, isThing: part != .everything, amount)
+                    else { let window = Scene.window(on: box, isThing: part != .everything, amount, least: Scene.least(of: copy))
                         // This close there may be no whole face left to find, so remember where it is.
                         if let kept = Scene.box(of: aim == .eyes ? .eyes : .face, faces) { finder.known = CGPoint(x: (kept.midX - window.minX) / window.width, y: (kept.midY - window.minY) / window.height) }
                         move(.into(window)) { $0.cropped(toShare: window) } }
                 case .closeOn(let spot, let amount):
                     let box = spot.box.applying(trail).intersection(.unit)
                     if box.isEmpty { isMissing("The \(spot.name) isn't in the picture any more.") }
-                    else { let window = Scene.window(on: box, isThing: true, amount); finder.known = CGPoint(x: (box.midX - window.minX) / window.width, y: (box.midY - window.minY) / window.height); finder.thing = spot.name
+                    else { let least = Scene.least(of: copy), window = job.shape == nil ? Scene.frame(on: box, amount, aspect: image.extent.width / image.extent.height, least: least) : Scene.window(on: box, isThing: true, amount, least: least); finder.known = CGPoint(x: (box.midX - window.minX) / window.width, y: (box.midY - window.minY) / window.height); finder.thing = spot.name
                         move(.into(window)) { $0.cropped(toShare: window) } }
                 default: break
                 }
             }
         } catch { throw job.start == .raw && Self.isBadRaw(error) ? DarkroomError.badRaw : error }
         missed = missed.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }; warnings += missed          // no face to brighten and none to crop to is one thing to say
+        if quick, isNear { image = PhotoFile.shrink(image, to: Self.quickSize) }
         // The same edit of the raw and of the finished picture must never be taken for one another.
         // Nor may two photos: another of the best three, or two taken in the same second.
         let place = try folder(job).appending(path: source.isRaw ? "from-raw" : "from-picture").appending(path: String(Self.seed(((stitching ? job.frames : [frame]).map(\.id) + job.steps.filter(\.hasDetails).map { "\($0)" }).joined(separator: "|")), radix: 36))
@@ -423,7 +427,8 @@ public struct Darkroom: Sendable {
     }
     /// What a picture turned out to be made from.
     private struct Source {
-        var isRaw = false, inexact: String?, missing: Set<Tweak.Part> = [], missed: [String] = []
+        var isRaw = false, inexact: String?, missing: Set<Tweak.Part> = [], missed: [String] = [], lacksGray = false
+        mutating func lacks(gray scene: Scene, _ step: Step?) { if step != nil, scene.gray == nil { lacksGray = true; missed.append("Nothing in it is gray enough to set the white balance by.") } }
         mutating func lacks(_ scene: Scene) { missing.formUnion(scene.missing); missed += scene.warnings }
     }
 
@@ -436,7 +441,8 @@ public struct Darkroom: Sendable {
             kind = .picture; joined = try await self.joined(job, .picture, fitting)
         }
         warnings += joined.warnings; source.isRaw = kind != .picture
-        let scene = await Scene.look(at: joined.image, for: job.tweaks, context: context); source.lacks(scene)
+        var scene = await Scene.look(at: joined.image, for: job.tweaks, context: context); source.lacks(scene)
+        scene.weigh(job.balance, in: joined.image, context); source.lacks(gray: scene, job.balance)
         guard let film = job.film else { return try Tuning.apply(job.tweaks, to: joined.image, isLight: false, scene: scene) }
         let tweaks = Self.before(job)
         // The look is drawn once, in strips, into a file on disk. Six 33 MP photos took 4 GB otherwise, and iOS stops an app for that.

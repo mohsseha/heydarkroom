@@ -8,17 +8,30 @@ import Vision
 struct Scene: @unchecked Sendable {          // the pictures in it are never changed
     /// White where the sky or the people are. They're small, and are fitted to the picture they're used on.
     var sky: CIImage?, people: CIImage?, face: CIImage?, eyes: CIImage?
+    /// The outline of what a model pointed at. Three at most: more is no longer one photo about one thing.
+    var things: [(spot: Spot, mask: CIImage)] = []
+    /// What to go by for the white balance: a box in shares from the bottom left, or whatever is nearly gray. Nil: leave it.
+    var gray: (box: CGRect?, context: CIContext)?
+    mutating func weigh(_ balance: Step?, in picture: CIImage, _ context: CIContext) {
+        guard case .balance(let spot) = balance, Tuning.gains(for: picture, spot?.box, 1, context) != nil else { return }
+        gray = (spot?.box, context)
+    }
     var warnings: [String] = []
+    /// How things were found, for the log.
+    var how: [String] = []
     /// Looked for, and not in the photo.
     var missing: Set<Tweak.Part> = []
     static let size = 1600.0
 
     static func look(at picture: CIImage, for tweaks: [Tweak], context: CIContext) async -> Scene {
         var scene = Scene(); let parts = Set(tweaks.map(\.part))
-        guard parts.contains(where: \.isPlace) else { return scene }
+        let pointed = tweaks.compactMap(\.spot).reduce(into: [Spot]()) { if !$0.contains($1) { $0.append($1) } }.prefix(3)
+        guard parts.contains(where: \.isPlace) || !pointed.isEmpty else { return scene }
         let small = PhotoFile.shrink(picture, to: size); guard let cg = context.createCGImage(small, from: small.extent.integral) else { return scene }
+        for spot in pointed { if let mask = await outline(of: spot, in: cg) { scene.things.append((spot, mask)) } }
+        if !pointed.isEmpty { scene.how.append("\(scene.things.count) of \(pointed.count) by outline") }
         if parts.contains(.sky) || parts.contains(.ground) {
-            scene.sky = try? await findSky(cg, small, context)
+            var how = ""; scene.sky = try? await findSky(cg, small, context) { how = $0 }; if scene.sky != nil { scene.how.append("sky by \(how)") }
             if scene.sky == nil { scene.warnings.append("Couldn't find a sky."); scene.missing.formUnion([.sky, .ground]) }
         }
         if parts.contains(.people) || parts.contains(.background) {
@@ -36,6 +49,21 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
             }
         }
         return scene
+    }
+
+    /// Apple's own cut-out tool may still have to come from Apple. Until it's there, a soft oval does.
+    static func getReady() async -> String {
+        let tool = GenerateIterativeSegmentationRequest(seedPoint: NormalizedPoint(x: 0.5, y: 0.5)), status = await tool.assetStatus
+        guard case .notReady = status else { return "\(status)" }
+        let progress = Progress(totalUnitCount: 1); do { try await tool.downloadAssets(progress: progress.subprogress(assigningCount: 1)); return "fetched, \(await tool.assetStatus)" } catch { return "not fetched: \(String(describing: error).prefix(120))" }
+    }
+    /// Apple's cut-out tool, started from the box. Nil when what it finds can't be the thing: then a soft oval does.
+    static func outline(of spot: Spot, in cg: CGImage) async -> CIImage? {
+        let request = FaceModels.onCPU(GenerateIterativeSegmentationRequest(seedBox: NormalizedRect(x: spot.x, y: spot.y, width: spot.width, height: spot.height)))
+        guard let mask = try? await request.perform(on: cg), mask.confidence >= 0.5, let image = try? mask.cgImage else { return nil }
+        let all = share(of: image); guard all > 0, let inside = image.cropping(to: CGRect(x: spot.x * Double(image.width), y: (1 - spot.y - spot.height) * Double(image.height), width: spot.width * Double(image.width), height: spot.height * Double(image.height))) else { return nil }
+        let within = share(of: inside) * spot.width * spot.height; guard within > 0.7 * all, within > 0.12 * spot.width * spot.height else { return nil }
+        return CIImage(cgImage: image, options: [.colorSpace: NSNull()])
     }
 
     /// Where a face is, in shares of the picture from its bottom left. `left` is the eye on your left when the face is upright.
@@ -106,9 +134,17 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
         }.reduce(nil) { $0?.union($1) ?? $1 }
     }
     /// The part to keep, in the photo's own shape. A lot goes nearly as close as the thing allows; it's never cut into.
-    static func window(on box: CGRect?, isThing: Bool, _ amount: Int) -> CGRect {
-        let tight = isThing ? min(max(max(box?.width ?? 1, box?.height ?? 1) / 0.8, 0.1), 1) : 0.35, side = pow(tight, min(Double(amount) / 80, 1)), x = box?.midX ?? 0.5, y = box?.midY ?? 0.5
+    /// Never so close that too few pixels are left: `least` is the smallest share of a side.
+    static func window(on box: CGRect?, isThing: Bool, _ amount: Int, least: Double = 0.1) -> CGRect {
+        let tight = isThing ? min(max(max(box?.width ?? 1, box?.height ?? 1) / 0.8, least), 1) : max(0.35, least), side = pow(tight, min(Double(amount) / 80, 1)), x = box?.midX ?? 0.5, y = box?.midY ?? 0.5
         return CGRect(x: min(max(x - side / 2, 0), 1 - side), y: min(max(y - side / 2, 0), 1 - side), width: side, height: side)
+    }
+    /// On a thing that fills most of the photo that would change nothing. Then the frame takes the thing's own shape, from 2:3 to 3:2. `aspect`: the photo's.
+    static func frame(on box: CGRect, _ amount: Int, aspect: Double, least: Double) -> CGRect {
+        let same = window(on: box, isThing: true, amount, least: least); guard same.width > 0.8 else { return same }
+        var w = min(box.width / 0.85, 1), h = min(box.height / 0.85, 1); if w * aspect < h * 2 / 3 { w = min(h * 2 / 3 / aspect, 1) } else if w * aspect > h * 1.5 { h = min(w * aspect / 1.5, 1) }
+        let much = min(Double(amount) / 50, 1); w = pow(w, much); h = pow(h, much)
+        return CGRect(x: min(max(box.midX - w / 2, 0), 1 - w), y: min(max(box.midY - h / 2, 0), 1 - h), width: w, height: h)
     }
     /// Soft ovals, white on black.
     private static func spots(_ list: [(at: CGPoint, size: CGSize, turn: Double)], on page: CGRect) -> CIImage {
@@ -120,7 +156,7 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
     }
 
     /// Apple's cut-out tool gives a clean edge on an open sky. Between bare branches it gives up, and there going by brightness works better.
-    private static func findSky(_ cg: CGImage, _ picture: CIImage, _ context: CIContext) async throws -> CIImage? {
+    private static func findSky(_ cg: CGImage, _ picture: CIImage, _ context: CIContext, how: (String) -> Void) async throws -> CIImage? {
         // Is there one at all? White walls and snow look much like a sky.
         let seen = try await FaceModels.onCPU(ClassifyImageRequest()).perform(on: cg), chance = seen.filter { ["sky", "outdoor"].contains($0.identifier) }.map(\.confidence).max() ?? 0
         guard chance >= 0.07 else { return nil }
@@ -128,12 +164,19 @@ struct Scene: @unchecked Sendable {          // the pictures in it are never cha
         var rgba = [Float](repeating: 0, count: w * h * 4)
         rgba.withUnsafeMutableBytes { context.render(picture, toBitmap: $0.baseAddress!, rowBytes: w * 16, bounds: CGRect(x: picture.extent.minX, y: picture.extent.minY, width: Double(w), height: Double(h)), format: .RGBAf, colorSpace: CGColorSpace(name: CGColorSpace.linearSRGB)) }
         var rgb = [Float](repeating: 0, count: w * h * 3); for i in 0..<w * h { for c in 0..<3 { rgb[i * 3 + c] = min(max(rgba[i * 4 + c], 0), 1) } }
-        var bright = [UInt8](repeating: 0, count: w * h), x: Int32 = 0, y: Int32 = 0
+        var bright = [UInt8](repeating: 0, count: w * h), x: Int32 = 0, y: Int32 = 0, trouble = ""
         guard pano_sky(rgb, Int32(w), Int32(h), &bright, &x, &y) == PANO_OK else { return nil }
         let middle = NormalizedPoint(x: (Double(x) + 0.5) / Double(w), y: 1 - (Double(y) + 0.5) / Double(h))
-        if let mask = try? await FaceModels.onCPU(GenerateIterativeSegmentationRequest(seedPoint: middle)).perform(on: cg), mask.confidence >= 0.97, let image = try? mask.cgImage { return CIImage(cgImage: image, options: [.colorSpace: NSNull()]) }
+        let one: PixelBufferObservation?; do { one = try await FaceModels.onCPU(GenerateIterativeSegmentationRequest(seedPoint: middle)).perform(on: cg) } catch let stop as CancellationError { throw stop } catch { one = nil; trouble = ", no outline: \(String(describing: error).prefix(90))" }
+        if let mask = one, mask.confidence >= 0.97, let image = try? mask.cgImage { how("outline"); return CIImage(cgImage: image, options: [.colorSpace: NSNull()]) }
         guard bright.reduce(0, { $0 + Int($1) }) > w * h * 255 / 200 else { return nil }          // next to nothing
-        return CIImage(bitmapData: Data(bright), bytesPerRow: w, size: CGSize(width: w, height: h), format: .L8, colorSpace: nil)
+        let guess = CIImage(bitmapData: Data(bright), bytesPerRow: w, size: CGSize(width: w, height: h), format: .L8, colorSpace: nil)
+        // Under heavy clouds the bright part is only a patch of blue. Then it starts from the whole top, and what it finds has to hold that patch.
+        if let mask = try? await FaceModels.onCPU(GenerateIterativeSegmentationRequest(seedBox: NormalizedRect(x: 0, y: 0.6, width: 1, height: 0.4))).perform(on: cg), mask.confidence >= 0.9, let image = try? mask.cgImage {
+            let top = CIImage(cgImage: image, options: [.colorSpace: NSNull()]), page = guess.extent, both = guess.applyingFilter("CIDarkenBlendMode", parameters: ["inputBackgroundImage": top.transformed(by: .init(scaleX: page.width / top.extent.width, y: page.height / top.extent.height))]).cropped(to: page)
+            if let shared = context.createCGImage(both, from: page), let all = context.createCGImage(guess, from: page), share(of: shared) > 0.6 * share(of: all) { how("outline from the top"); return top }
+        }
+        how("brightness\(trouble)"); return guess
     }
     private static func share(of mask: CGImage) -> Double {
         let side = 64; var dots = [UInt8](repeating: 0, count: side * side)
@@ -174,6 +217,10 @@ extension CGAffineTransform {
     static func into(_ window: CGRect) -> CGAffineTransform { CGAffineTransform(translationX: -window.minX, y: -window.minY).concatenating(.init(scaleX: 1 / window.width, y: 1 / window.height)) }
     static let mirror = CGAffineTransform(a: -1, b: 0, c: 0, d: 1, tx: 1, ty: 0)
 }
+extension Scene {
+    /// A crop keeps at least 1,400 pixels along its long side, or a third of a small photo.
+    static func least(of photo: URL) -> Double { let size = PhotoFile.size(photo), long = max(size.width, size.height); return long > 0 ? min(max(1400 / long, 0.1), 0.35) : 0.1 }
+}
 extension CGRect { static let unit = CGRect(x: 0, y: 0, width: 1, height: 1) }
 
 extension CIImage {
@@ -202,27 +249,46 @@ enum Tuning {
     /// `isLight` is the raw as plain light, where highlights go above 1. Otherwise it's a picture as you see it, which ends at white.
     static func apply(_ tweaks: [Tweak], to image: CIImage, isLight: Bool, scene: Scene) throws -> CIImage {
         let useful = tweaks.filter { switch $0.part { case .sky, .ground: scene.sky != nil; case .people, .background: scene.people != nil; case .face: scene.face != nil; case .eyes: scene.eyes != nil; default: true } }
-        return useful.isEmpty ? image : try run(useful, image, isLight ? FilmLook.white() : 1, isToning: false, scene)
+        let white = isLight ? FilmLook.white() : 1, balance = scene.gray.flatMap { gains(for: image, $0.box, white, $0.context) }
+        return useful.isEmpty && balance == nil ? image : try run(useful, image, white, isToning: false, scene, balance ?? .one)
+    }
+    /// How much of each color it takes to make gray things gray, without making them lighter or darker. Nil when there's nothing to go by.
+    static func gains(for image: CIImage, _ box: CGRect?, _ white: Double, _ context: CIContext) -> SIMD3<Float>? {
+        let small = PhotoFile.shrink(image, to: 400).cropped(toShare: box.map { $0.insetBy(dx: $0.width * 0.2, dy: $0.height * 0.2) } ?? .unit), w = Int(small.extent.width), h = Int(small.extent.height)
+        guard w > 0, h > 0 else { return nil }
+        var dots = [SIMD4<Float>](repeating: .zero, count: w * h); let seen = SIMD3<Float>(0.2627, 0.6780, 0.0593)
+        dots.withUnsafeMutableBytes { context.render(small, toBitmap: $0.baseAddress!, rowBytes: w * 16, bounds: small.extent, format: .RGBAf, colorSpace: FilmLook.linear2020) }
+        // Blown out, it's white whatever the light was. Nearly black, it's noise.
+        let useful = dots.map { SIMD3($0.x, $0.y, $0.z) / Float(white) }.filter { $0.max() < 0.97 && $0.min() > 0 && ($0 * seen).sum() > 0.01 }
+        var gain = SIMD3<Float>.one
+        for _ in 0..<(box == nil ? 8 : 1) {
+            let gray = box != nil ? useful : useful.filter { let c = $0 * gain; return c.max() / c.min() < 1.35 }
+            guard gray.count >= max(4, box == nil ? useful.count / 50 : 1) else { return nil }
+            // Each counts the same, dark or light.
+            let sum = gray.reduce(SIMD3<Float>.zero) { $0 + $1 / max(($1 * seen).sum(), 1e-4) }, y = (sum * seen).sum(); gain = SIMD3(repeating: y) / sum
+        }
+        gain = gain.clamped(lowerBound: .init(repeating: 0.4), upperBound: .init(repeating: 2.5)); return gain / (gain * seen).sum()
     }
     /// Warmer or cooler in black and white: a tint, as printing paper has. It goes on after the film, and leaves black and white alone.
-    static func tone(_ tweaks: [Tweak], _ image: CIImage) throws -> CIImage { tweaks.isEmpty ? image : try run(tweaks, image, 1, isToning: true, Scene()) }
+    static func tone(_ tweaks: [Tweak], _ image: CIImage, _ scene: Scene = Scene()) throws -> CIImage { tweaks.isEmpty ? image : try run(tweaks, image, 1, isToning: true, scene) }
 
-    private static func run(_ tweaks: [Tweak], _ image: CIImage, _ white: Double, isToning: Bool, _ scene: Scene) throws -> CIImage {
+    private static func run(_ tweaks: [Tweak], _ image: CIImage, _ white: Double, isToning: Bool, _ scene: Scene, _ balance: SIMD3<Float> = .one) throws -> CIImage {
         try FilmGPU.check(["tune"], source: TuneStage.source)
         let e = image.extent, long = max(e.width, e.height)
         guard let light = image.matchedFromWorkingSpace(to: FilmLook.linear2020) else { throw FilmError.graphics("colour conversion failed") }
         // Which color or tone a dot belongs to is judged a little out of focus, or noise would speckle.
         let soft = light.clampedToExtent().applyingGaussianBlur(sigma: max(long / 1500, 0.8)).cropped(to: e)
-        let settings: [Float] = tweaks.flatMap { t -> [Float] in [Float(Tweak.Knob.allCases.firstIndex(of: t.knob)!), Float(Tweak.Part.allCases.firstIndex(of: t.part)!), Float(t.amount) / 100, 0] }
-        let done = try TuneStage.apply(withExtent: e, inputs: [light, soft, fitted(scene.sky, to: image), folk(scene, image)], arguments: [
-            "tweaks": Grain.data(settings), "count": tweaks.count, "white": white, "toning": isToning])
+        let settings: [Float] = tweaks.flatMap { t -> [Float] in [Float(Tweak.Knob.allCases.firstIndex(of: t.knob)!), Float(Tweak.Part.allCases.firstIndex(of: t.part)!), Float(t.amount) / 100, Float((scene.things.firstIndex { $0.spot == t.spot } ?? -1) + 1)] + (t.spot.map { [Float($0.x + $0.width / 2), Float($0.y + $0.height / 2), Float($0.width / 2), Float($0.height / 2)] } ?? [0.5, 0.5, 0.5, 0.5]) }
+        let done = try TuneStage.apply(withExtent: e, inputs: [light, soft, fitted(scene.sky, to: image), folk(scene, image), three(scene.things.map(\.mask), image)], arguments: [
+            "tweaks": Grain.data(settings), "count": tweaks.count, "white": white, "toning": isToning, "page": CIVector(cgRect: e), "balance": CIVector(x: Double(balance.x), y: Double(balance.y), z: Double(balance.z))])
         guard let back = done.matchedToWorkingSpace(from: FilmLook.linear2020) else { throw FilmError.graphics("colour conversion failed") }
         return back.settingProperties(image.properties)
     }
     /// People in red, faces in green, eyes in blue: one picture to read instead of three.
-    private static func folk(_ scene: Scene, _ image: CIImage) -> CIImage {
-        func only(_ mask: CIImage?, _ r: Double, _ g: Double, _ b: Double) -> CIImage { fitted(mask, to: image).applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: r, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: g, y: 0, z: 0, w: 0), "inputBVector": CIVector(x: b, y: 0, z: 0, w: 0)]) }
-        return [(scene.face, 1.0, 0.0), (scene.eyes, 0, 1)].filter { $0.0 != nil }.reduce(only(scene.people, 1, 0, 0)) { only($1.0, 0, $1.1, $1.2).applyingFilter("CIMaximumCompositing", parameters: ["inputBackgroundImage": $0]) }.cropped(to: image.extent)
+    private static func folk(_ scene: Scene, _ image: CIImage) -> CIImage { three([scene.people, scene.face, scene.eyes], image) }
+    private static func three(_ masks: [CIImage?], _ image: CIImage) -> CIImage {
+        func only(_ mask: CIImage, _ i: Int) -> CIImage { fitted(mask, to: image).applyingFilter("CIColorMatrix", parameters: ["inputRVector": CIVector(x: i == 0 ? 1 : 0, y: 0, z: 0, w: 0), "inputGVector": CIVector(x: i == 1 ? 1 : 0, y: 0, z: 0, w: 0), "inputBVector": CIVector(x: i == 2 ? 1 : 0, y: 0, z: 0, w: 0)]) }
+        return masks.enumerated().compactMap { i, mask in mask.map { only($0, i) } }.reduce(fitted(nil, to: image)) { $1.applyingFilter("CIMaximumCompositing", parameters: ["inputBackgroundImage": $0]) }.cropped(to: image.extent)
     }
     /// A small mask at the picture's size, its edge drawn along the picture's own.
     private static func fitted(_ mask: CIImage?, to image: CIImage) -> CIImage {
@@ -238,11 +304,14 @@ final class TuneStage: CIImageProcessorKernel {
     override class var outputFormat: CIFormat { .RGBAh }
     override class func formatForInput(at input: Int32) -> CIFormat { .RGBAh }
     override class func process(with inputs: [any CIImageProcessorInput]?, arguments: [String: Any]?, output: any CIImageProcessorOutput) throws {
-        guard let tweaks = arguments?["tweaks"] as? Data, let count = arguments?["count"] as? Int, let white = arguments?["white"] as? Double, let toning = arguments?["toning"] as? Bool else { throw FilmError.graphics("missing settings") }
+        guard let tweaks = arguments?["tweaks"] as? Data, let count = arguments?["count"] as? Int, let white = arguments?["white"] as? Double, let toning = arguments?["toning"] as? Bool, let page = (arguments?["page"] as? CIVector)?.cgRectValue, let balance = arguments?["balance"] as? CIVector else { throw FilmError.graphics("missing settings") }
         try FilmGPU.run("tune", source: source, inputs: inputs ?? [], output: output) { encoder in
             var facts = SIMD4<Float>(Float(white), Float(count), toning ? 1 : 0, 0)
-            encoder.setBytes(&facts, length: 16, index: 5)
-            tweaks.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 6) }
+            encoder.setBytes(&facts, length: 16, index: 9)
+            tweaks.withUnsafeBytes { if $0.count > 0 { encoder.setBytes($0.baseAddress!, length: $0.count, index: 10) } else { var none = SIMD4<Float>.zero; encoder.setBytes(&none, length: 16, index: 10) } }
+            // Where this tile is on the page. Core Image counts up from the bottom, textures count down from the top.
+            var place = SIMD4<Float>(Float(output.region.minX - page.minX), Float(output.region.maxY - page.minY), Float(page.width), Float(page.height)), gains = SIMD4<Float>(Float(balance.x), Float(balance.y), Float(balance.z), 0)
+            encoder.setBytes(&place, length: 16, index: 11); encoder.setBytes(&gains, length: 16, index: 12)
         }
     }
 
@@ -258,7 +327,13 @@ final class TuneStage: CIImageProcessorKernel {
         return float3(dot(m, float3(0.2104542553f, 0.7936177850f, -0.0040720468f)), dot(m, float3(1.9779984951f, -2.4285922050f, 0.4505937099f)), dot(m, float3(0.0259040371f, 0.7827717662f, -0.8086757660f)));
     }
     static float near(float hue, float at, float wide) { float away = abs(hue - at); away = min(away, 360 - away); return away < wide ? 0.5f + 0.5f * cos(M_PI_F * away / wide) : 0; }
-    static float share(int part, float hue, float strong, float stops, float sky, float3 folk) {
+    // 0 inside the oval, 1 well outside it, and a soft edge between, as from a piece of card held above the paper.
+    static float outside(float2 at, float4 oval, float grow, float reach) {
+        float2 v = abs(at - oval.xy), inner = max(oval.zw, 0.01f) * 1.1f, outer = inner * grow + reach;
+        float a = length(v / inner), b = length(v / outer);
+        return a <= 1 ? 0.0f : b >= 1 ? 1.0f : smoothstep(0.0f, 1.0f, (a - 1) / (a - b));
+    }
+    static float share(int part, float hue, float strong, float stops, float sky, float3 folk, float2 at, float4 oval, float thing) {
         switch (part) {                              // in the order of Tweak.Part
             case 0: return 1;
             case 1: return sky;
@@ -274,24 +349,29 @@ final class TuneStage: CIImageProcessorKernel {
             case 11: return strong * near(hue, 315, 45);
             case 12: return folk.g;
             case 13: return folk.b;
-            default: return 1 - folk.r;
+            case 14: return 1 - folk.r;
+            case 15: return thing >= 0 ? thing : 1 - outside(at, oval, 1.3f, 0.06f);          // along its outline if that's known, or else a soft oval
+            default: return outside(at, oval, 1.2f, 0.3f) * (1 - max(thing, 0.0f));
         }
     }
 
     kernel void tune(texture2d<float, access::write> out [[texture(0)]], texture2d<float, access::read> in [[texture(1)]], texture2d<float, access::read> soft [[texture(2)]],
-                     texture2d<float, access::read> skies [[texture(3)]], texture2d<float, access::read> folks [[texture(4)]],
-                     constant int2 &s1 [[buffer(1)]], constant int2 &s2 [[buffer(2)]], constant int2 &s3 [[buffer(3)]], constant int2 &s4 [[buffer(4)]],
-                     constant float4 &facts [[buffer(5)]], constant float4 *tweaks [[buffer(6)]], uint2 p [[thread_position_in_grid]]) {
+                     texture2d<float, access::read> skies [[texture(3)]], texture2d<float, access::read> folks [[texture(4)]], texture2d<float, access::read> things [[texture(5)]],
+                     constant int2 &s1 [[buffer(1)]], constant int2 &s2 [[buffer(2)]], constant int2 &s3 [[buffer(3)]], constant int2 &s4 [[buffer(4)]], constant int2 &s5 [[buffer(5)]],
+                     constant float4 &facts [[buffer(9)]], constant float4 *tweaks [[buffer(10)]], constant float4 &place [[buffer(11)]], constant float4 &balance [[buffer(12)]], uint2 p [[thread_position_in_grid]]) {
         if (p.x >= out.get_width() || p.y >= out.get_height()) return;
         int2 q = int2(p); float4 c = in.read(uint2(q + s1)); float white = facts.x; bool isLight = white > 1, toning = facts.z > 0;
         float3 x = max(c.rgb, 0.0f), about = max(soft.read(uint2(q + s2)).rgb, 0.0f);
-        float sky = saturate(skies.read(uint2(q + s3)).r); float3 folk = saturate(folks.read(uint2(q + s4)).rgb);
+        // A cast is taken out of the light first. What's blown out has no color to correct.
+        float full = min(x.r, min(x.g, x.b)) / white, keep = smoothstep(0.85f, 1.0f, full); x *= mix(balance.rgb, float3(1), keep); about *= balance.rgb;
+        float2 at = float2(place.x + p.x + 0.5f, place.y - p.y - 0.5f) / place.zw;
+        float sky = saturate(skies.read(uint2(q + s3)).r); float3 folk = saturate(folks.read(uint2(q + s4)).rgb), thing = saturate(things.read(uint2(q + s5)).rgb);
         float3 lab = oklab(about / white); float hue = atan2(lab.z, lab.y) * 180 / M_PI_F; if (hue < 0) hue += 360;
         float strong = smoothstep(0.03f, 0.11f, length(lab.yz) / max(lab.x, 0.08f)), stops = log2(max(dot(about, seen), 1e-6f) / 0.18f);
 
-        float ev = 0, deep = 0, contrast = 0, warmth = 0, color = 0;
+        float ev = 0, deep = 0, contrast = 0, warmth = 0, color = 0; float3 lamps = 0;
         for (int i = 0; i < int(facts.y); i++) {
-            float4 t = tweaks[i]; int part = int(t.y); float a = t.z * share(part, hue, strong, stops, sky, folk);
+            float4 t = tweaks[2 * i]; int part = int(t.y); float a = t.z * share(part, hue, strong, stops, sky, folk, at, tweaks[2 * i + 1], t.w > 0 ? thing[int(t.w) - 1] : -1.0f);
             switch (int(t.x)) {
                 case 0:
                     // A sky gets deeper, not just darker: blue goes further than cloud, as with a polarizer.
@@ -299,13 +379,16 @@ final class TuneStage: CIImageProcessorKernel {
                     break;
                 case 1: contrast += a; break;
                 case 2: warmth += a; break;
-                default: color += a;
+                case 3: color += a; break;
+                default: lamps[int(t.x) - 4] += a;
             }
         }
         if (warmth != 0) {
             float before = dot(x, seen), t = 0.6f * warmth; if (toning) t *= 1 - smoothstep(0.35f, 1.0f, before);
             x *= float3(exp2(t), exp2(0.12f * t), exp2(-t)); x *= before / max(dot(x, seen), 1e-6f);
         }
+        // Red, green and blue as an enlarger's lamps: gray stays as light as it was, and white stays white.
+        if (any(lamps != 0)) { float3 g = exp2(0.6f * lamps); g /= dot(g, seen); x *= mix(g, float3(1), keep); }
         if (deep > 0) { float top = isLight ? 1.2f : 1.0f; x = select(x, top * pow(max(x / top, 1e-6f), 1 + 0.45f * deep), x < top); }
         if (ev != 0) { float g = exp2(ev); float3 k = max(1 + min(x / white, 1.0f) * (g - 1), 1e-3f); x *= g / (g > 1 ? k : sqrt(k)); }          // white stays white
         if (contrast != 0) {
@@ -314,7 +397,7 @@ final class TuneStage: CIImageProcessorKernel {
             else { float v = pow(min(y, 1.0f), 1 / 2.2f), w = max(v + 1.3f * contrast * (v * v * (3 - 2 * v) - v), 0.0f); gain = pow(w / max(v, 1e-4f), 2.2f); }
             x *= gain;
         }
-        if (color != 0) { float y = dot(x, seen); color = clamp(color, -1.0f, 1.5f); x = max(y + (x - y) * (color > 0 ? 1 + 0.9f * color * (1 - 0.5f * strong) : 1 + color), 0.0f); }
+        if (color != 0) { float y = dot(x, seen); color = clamp(color, -1.0f, 1.5f); x = max(y + (x - y) * (color > 0 ? 1 + 1.2f * color * (1 - 0.45f * strong) : 1 + color), 0.0f); }
         out.write(float4(x, c.a), p);
     }
     """

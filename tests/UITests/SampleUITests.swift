@@ -40,9 +40,9 @@ import XCTest
         let apple = button("Apple"), other = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Gemini' AND NOT label CONTAINS 'Flash'")).firstMatch; XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         other.tap(); XCTAssert(other.isSelected); XCTAssertEqual(app.secureTextFields.count, 1, "asks for a key"); keep("Gemini listens"); apple.tap(); XCTAssert(apple.isSelected); XCTAssertFalse(app.secureTextFields.firstMatch.exists)
         for (choice, company) in [("Claude Haiku 5.5", "Claude"), ("Gemini 3.5 Flash-Lite", "Gemini")] {
-            sleep(1); button(choice).tap(); XCTAssert(button(choice).isSelected, choice); let key = app.secureTextFields.firstMatch; see(key); key.tap(); sleep(1); keep("\(company), a place for the key"); key.typeText("made-up-key"); app.buttons["Check it works"].tap()
+            sleep(1); button(choice).tap(); XCTAssert(button(choice).isSelected, choice); let key = app.secureTextFields.firstMatch; for _ in 0..<3 where !key.exists || !key.isHittable { app.swipeUp() }; see(key); key.tap(); sleep(1); keep("\(company), a place for the key"); key.typeText("made-up-key"); app.buttons["Check it works"].tap()
             let verdict = app.descendants(matching: .any)["verdict"].firstMatch; see(verdict, 45); XCTAssert(verdict.label.hasPrefix("\(company) didn't accept the key") || verdict.label.hasPrefix("Couldn't reach \(company)"), verdict.label); keep("\(company), wrong key")
-            if app.keyboards.firstMatch.exists { app.swipeDown() }
+            for _ in 0..<4 where !button("Apple").isHittable { app.swipeDown() }
         }
         app.buttons["Close"].tap(); app.terminate(); app.launch(); see(app.buttons["More"], 30); app.buttons["More"].tap(); app.buttons["Settings"].tap()
         let gemini = button("Gemini 3.5 Flash-Lite"); see(gemini); XCTAssert(gemini.isSelected, "remembered"); let none = button("Ask me"); none.tap(); XCTAssert(none.isSelected); XCTAssertFalse(app.secureTextFields.firstMatch.exists)
@@ -229,13 +229,31 @@ import XCTest
 }
 /// The same with a real key and real answers: TEST_RUNNER_REAL=1, after givekey.sh. The pictures are paintings.
 @MainActor final class RealShowUITests: AppCase {
-    override var arguments: [String] { super.arguments + ["-listener", "gemini"] }
+    override var arguments: [String] { super.arguments + ["-listener", "gemini", "-debugsListening", "YES"] }
     override func setUp() async throws { try XCTSkipIf(ProcessInfo.processInfo.environment["REAL"] == nil, "Only with a real key."); try await super.setUp() }
     func testItSees() {
         let show = app.buttons["show"], field = app.textFields.firstMatch
         func ask(_ words: String) { waitFor("ready to show", show, "isEnabled == true"); show.tap(); see(field); field.typeText(words); app.buttons["Do it"].tap(); usleep(700_000); keep("asking: \(words)"); XCTAssert(app.descendants(matching: .any)["shown"].waitForNonExistence(timeout: 40)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60) }
         open("Cole"); ask("focus on the two people"); XCTAssert(summary.hasPrefix("Closer on the"), summary); keep("the two people"); app.buttons["Wide (XPan)"].tap(); see(app.otherElements["Panorama strip"], 40); keep("a strip of them"); ask("make it moody"); XCTAssert(summary.contains("Closer on the") && summary.contains("XPan"), summary); keep("moody")
         app.buttons["Undo"].tap(); app.buttons["Undo"].tap(); app.buttons["Undo"].tap(); XCTAssertEqual(summary, "As shot")
+    }
+    /// It looks at its own work, you can watch and stop it, and "a bit less" is about what you said before. One Undo for each thing you said.
+    func testSecondLook() {
+        let show = app.buttons["show"], field = app.textFields.firstMatch, line = app.staticTexts["summary"], enough = app.buttons["enough"], shown = app.descendants(matching: .any)["shown"]
+        func ask(_ words: String) { waitFor("ready to show", show, "isEnabled == true"); show.tap(); see(field); field.typeText(words); app.buttons["Do it"].tap() }
+        open("Cole"); XCTAssertFalse(app.buttons["Steps"].exists); ask("make the sky really dark and dramatic"); see(enough, 40); XCTAssertNotEqual(summary, "As shot", "the first try is there while it looks again"); keep("checking its work"); XCTAssert(shown.waitForNonExistence(timeout: 40)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); let dark = summary; XCTAssert(dark.contains("sky"), dark); keep("dark sky")
+        see(app.buttons["Steps"]); app.buttons["Steps"].tap(); see(app.navigationBars["Steps"]); sleep(1); keep("steps"); XCTAssertGreaterThan(app.descendants(matching: .any).matching(identifier: "step").count, 0); app.buttons["Close"].firstMatch.tap(); see(show)
+        ask("a bit less of that"); XCTAssert(shown.waitForExistence(timeout: 10)); if enough.waitForExistence(timeout: 30) { enough.tap() }; XCTAssert(shown.waitForNonExistence(timeout: 20)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60); XCTAssert(summary.contains("sky"), "still some of it: \(summary)"); keep("a bit less")
+        app.buttons["Undo"].tap(); waitFor("back to dark", line, "label == '\(dark)'", 10); app.buttons["Undo"].tap(); waitFor("back to the start", line, "label == 'As shot'", 10); XCTAssertFalse(app.buttons["Undo"].exists)
+    }
+    /// The phone finds nothing level in a misty painting. Gemini sees that it still slopes, and turns it by eye. One Undo takes that back.
+    func testHorizonByEye() {
+        let show = app.buttons["show"], field = app.textFields.firstMatch, line = app.staticTexts["summary"], shown = app.descendants(matching: .any)["shown"], problem = app.descendants(matching: .any).matching(identifier: "problem")
+        func ask(_ words: String) { waitFor("ready to show", show, "isEnabled == true"); show.tap(); see(field); field.typeText(words); app.buttons["Do it"].tap(); XCTAssert(shown.waitForExistence(timeout: 10)); XCTAssert(shown.waitForNonExistence(timeout: 60)); waitFor("made", button("Save to Photos"), "isEnabled == true", 60) }
+        open("Monet, Waterloo"); ask("turn it five degrees to the left"); let crooked = summary; XCTAssert(crooked.contains("Turned"), crooked); keep("crooked")
+        ask("straighten it, the bridge slopes"); keep("by eye"); XCTAssertEqual(problem.count, 0, "it's done, so nothing is wrong"); app.buttons["Steps"].tap(); sleep(1); keep("steps to level"); XCTAssertGreaterThan(app.descendants(matching: .any).matching(identifier: "step").count, 1); app.buttons["Close"].firstMatch.tap()
+        app.buttons["Undo"].tap(); waitFor("one step back", line, "label == '\(crooked)'", 10)
+        app.buttons["Undo"].tap(); waitFor("back to the start", line, "label == 'As shot'", 10); XCTAssertFalse(app.buttons["Undo"].exists)
     }
     /// Said without the photo, about a thing in it. One tap, and it's done with the same words.
     func testOneTapShowsIt() {

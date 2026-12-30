@@ -27,7 +27,7 @@ do the Ansel Adams thing, red filter, sky nearly black	Acros|Tri-X|HP5;Darker (s
 black and white with a red filter	Acros Red
 like it was shot through a yellow filter in black and white	Acros;Darker (sky|blues)|Brighter yellows;?;?
 black and white but make the leaves glow	Acros;Brighter greens;?
-the grass is too green	Paler greens
+the grass is too green	Paler greens|Less green in the greens
 make the blue in the sky deeper	(Darker|Stronger) (sky|blues);?
 open up the shadows	Brighter shadows
 the clouds are blown out, get them back	Darker (sky|highlights)
@@ -44,7 +44,7 @@ high contrast black and white, square	Acros|Tri-X;More contrast;Square
 don't crop it	cannot|wholePhoto
 um can you make the reds a little stronger and level it	Stronger reds 15;Straight
 bring the exposure down a touch and make it wide like the xpan	Darker -15;XPan
-her skin looks too red	(Paler|Cooler) (reds|people|face);?
+her skin looks too red	(Paler|Cooler) (reds|people|face)|Less red;?
 give me more drama in the clouds	More contrast in the (sky|highlights)|Darker (sky|highlights);?;?
 rotate it five degrees to the left	Turned -5
 the horizon isn't straight	Straight
@@ -59,7 +59,7 @@ square crop but don't cut off the beach at the bottom	Square;keepBottom
 cooler shadows	Cooler shadows
 make it look like a rainy Monday	Cooler|Paler|Darker|Softer;?;?;?
 Tri X with the foliage lighter	Tri-X;Brighter greens
-the snow looks blue, fix that	Warmer|Paler blues;?
+the snow looks blue, fix that	Warmer|Paler blues|White balance;?
 turn the sky down and the ground up	Darker sky;Brighter ground
 rotate the picture slightly so that the eyes are perfectly aligned	Eyes level
 Rotate the picture slightly so that the eyes are perfectly aligned.	Eyes level
@@ -77,3 +77,11 @@ square, with the face in the middle	Square;^face$
 make her eyes a little brighter	Brighter eyes 15
 darken everything behind him	Darker background
 straighten the horizon and go in a bit tighter	Straight;Closer.*
+fix the white balance	White balance
+the white balance is off, and make it a square	White balance;Square
+there's a green cast on everything	Less green|White balance;?
+add a bit of red	More red 15
+take some blue out of the shadows	Less blue in the shadows|Warmer shadows
+teal shadows and orange highlights	(More blue|Cooler|More green).*shadows;(Warmer|More red).*highlights;?
+turn it one and a half degrees to the left	Turned -1.5
+less magenta please	More green 35

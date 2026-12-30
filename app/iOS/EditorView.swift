@@ -111,6 +111,10 @@ private struct PicturePage: View {
     /// Working out what you said: the words, once they're known.
     @State private var thinking: String?
     @State private var words = ""
+    /// What it sees in the photo while it looks once more at what it made of it.
+    @State private var glimpse: String?
+    @State private var showsSteps = false
+    @AppStorage(Listener.debugs) private var debugs = false
     /// You tapped "Say it + photo" or "Show it": the picture goes to Gemini with this request. Never remembered for the next one.
     @State private var showing = false
     /// What you asked for last. If you were showing the photo and leave it, this stops, and nothing is sent after that.
@@ -174,6 +178,8 @@ private struct PicturePage: View {
         .onAppear { canShow = Listener.chosen == .gemini && Keychain.key(for: .gemini) != nil }
         .onDisappear { ear.drop(); if showing { asking?.cancel(); showing = false } }
         .sheet(isPresented: $importing) { FilmsView() }
+        .sheet(isPresented: $showsSteps) { StepsView(picture: picture) }
+        .task { await model.room.getOutlinesReady() }
         .alert("What should I do?", isPresented: $typing) {
             TextField("Darker sky, square, Acros", text: $words)
             Button("Cancel", role: .cancel) { showing = false }
@@ -204,7 +210,7 @@ private struct PicturePage: View {
                     else if showing { RoundedRectangle(cornerRadius: 2).strokeBorder(Color.safelight, lineWidth: 2).accessibilityHidden(true) }          // a crop has a line around it already
                 }
             }
-            if thinking != nil || (picture.isWorking && picture.problem == nil && !picture.isReady) {
+            if (thinking != nil && glimpse == nil) || (picture.isWorking && glimpse == nil && picture.problem == nil && !picture.isReady) {
                 HStack(spacing: 10) { ProgressView().tint(.white); Text(thinking ?? (model.rawsComing > 0 ? "Getting the RAW" : picture.isStitch ? "Joining the photos" : picture.isBestOf ? "Finding the best one" : "Developing")).font(.subheadline.weight(.semibold)).lineLimit(3) }
                     .padding(.horizontal, 18).padding(.vertical, 12).background(.black.opacity(0.75), in: .rect(cornerRadius: .corner)).accessibilityIdentifier("working")
             }
@@ -212,12 +218,12 @@ private struct PicturePage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
         .overlay(alignment: .top) {
             if showing {
-                HStack(spacing: 7) { Image(systemName: "eye").foregroundStyle(Color.safelight); Text("Gemini sees this") }.font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.75), in: .rect(cornerRadius: .corner))
+                HStack(spacing: 7) { Image(systemName: "eye").foregroundStyle(Color.safelight); Text(glimpse.map { $0.isEmpty ? "Checking its work" : $0 } ?? "Gemini sees this").lineLimit(2).contentTransition(.opacity); if glimpse != nil { ProgressView().controlSize(.small).tint(.white) } }.font(.subheadline.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.75), in: .rect(cornerRadius: .corner))
                     .accessibilityElement(children: .combine)
                     .padding(.top, 10).transition(.opacity).accessibilityIdentifier("shown")
             }
         }
-        .animation(.easeOut(duration: 0.2), value: showing)
+        .animation(.easeOut(duration: 0.2), value: showing).animation(.easeOut(duration: 0.2), value: glimpse)
         .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { if picture.problem != nil { swiped(CGPoint(x: $0.translation.width, y: $0.translation.height)) } })
     }
     private func dragged(_ drag: Drag) {
@@ -290,13 +296,17 @@ private struct PicturePage: View {
     private var quote: some View { Text("“\(picture.said ?? "")”").font(.subheadline.weight(.medium)).lineLimit(3).frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("said") }
     /// The two ways back from what you did, beside it.
     @ViewBuilder private var back: some View {
+        if debugs, !picture.looks.isEmpty { Tile(title: "Steps", isSmall: true) { showsSteps = true } }
         if picture.canUndo { Tile(title: "Undo", isSmall: true) { picture.undo(); model.room.onEvent?("you tapped Undo, now \(picture.job.log)") } }
         if !picture.job.steps.isEmpty, picture.problem == nil { Tile(title: "Original", spoken: comparing ? "Show edit" : "Show original", isOn: comparing, isSmall: true) { comparing.toggle() } }
     }
     /// Say what you want. With Gemini there are two buttons: one sends only your words, the other the photo too. You choose each time you press.
     private var talk: some View {
         HStack(spacing: 8) {
-            if ear.isListening {
+            if glimpse != nil {
+                // What's there is good enough: it stays, and nothing more is sent.
+                Tile(title: "Good as it is", icon: "checkmark", spoken: "Stop, keep it as it is", isMain: true) { asking?.cancel(); model.room.onEvent?("you stopped it") }.accessibilityIdentifier("enough")
+            } else if ear.isListening {
                 Tile(title: "Say what to do", icon: "waveform", spoken: "Done talking", isMain: true) { ear.stop() }.symbolEffect(.variableColor.iterative)
                 Tile(title: "Type") { ear.drop(); type() }.frame(width: 90)
             } else {
@@ -349,9 +359,9 @@ private struct PicturePage: View {
     }
     /// Shows the words while it works, so you can tell a mishearing from a misunderstanding.
     private func take(_ said: [String], again: Picture.Request? = nil) async {
-        defer { thinking = nil; showing = false }
+        defer { thinking = nil; showing = false; glimpse = nil }
         guard !Task.isCancelled, let words = said.last(where: { !$0.isEmpty }) else { return }
-        thinking = "“\(words)”"; await model.tell(picture, said, showing: showing, again: again)
+        thinking = "“\(words)”"; await model.tell(picture, said, showing: showing, again: again) { glimpse = $0 }
     }
     /// The same words again, now with the photo, exactly as it's on screen. Tapping this is what allows it.
     private func showIt() {

@@ -304,20 +304,37 @@ final class DarkroomModel {
     /// You said or typed what to do. It goes on top of what's there, and Undo takes it back. The picture says why not, when it can't.
     /// `showing`: you tapped "Say it + photo" or "Show it", so Gemini gets the picture along with your words. Nothing else in the app sends one.
     /// `again`: the same request as before, that was only half done. The new answer takes the place of that half, once it's there.
-    func tell(_ picture: Picture, _ said: [String], showing: Bool = false, again: Picture.Request? = nil) async {
-        var before = picture.job, reply: Picture.Reply?; let half = again.flatMap { $0.before == picture.job ? nil : $0 }
+    /// Shown the photo, it also looks at what came of it, and puts right what's off: `Self.mostLooks` looks at most. `onLook` gets what it's thinking.
+    func tell(_ picture: Picture, _ said: [String], showing: Bool = false, again: Picture.Request? = nil, onLook: (String) -> Void = { _ in }) async {
+        var before = picture.job, reply: Picture.Reply?, first: Glance?, advice = Advice(wishes: []); let half = again.flatMap { $0.before == picture.job ? nil : $0 }, words = said.last { !$0.isEmpty } ?? ""
+        let key = Keychain.key(for: .gemini), eye = GeminiModel.chosen.rawValue
         do {
-            let key = Keychain.key(for: .gemini), glance = showing ? try await glance(at: picture, since: half?.before) : nil
-            let wishes = try await room.wishes(said, gemini: Listener.chosen == .gemini ? key : nil, showing: glance, debug: UserDefaults.standard.bool(forKey: Listener.debugs) ? key ?? "" : nil)
+            first = showing ? try await glance(at: picture) : nil
+            advice = try await room.advice(said, Talk(earlier: picture.memory.earlier(again: again == nil ? nil : words), done: half?.before ?? picture.job), gemini: Listener.chosen == .gemini ? key : nil, showing: first, by: showing ? eye : GeminiModel.light.rawValue, debug: UserDefaults.standard.bool(forKey: Listener.debugs) ? key ?? "" : nil)
             if showing { try Task.checkCancellation() }          // you left the photo meanwhile
-            before = half?.before ?? picture.job; reply = carryOut(wishes, on: picture, isAgain: half != nil)          // you may have tapped something while it was thinking
+            before = half?.before ?? picture.job; reply = carryOut(advice.wishes, on: picture, isAgain: half != nil)          // you may have tapped something while it was thinking
+            picture.heard(words, before: before, again: again != nil)
+            picture.note(.init(said: words, advice: advice, seen: first?.jpeg, isCheck: false, after: picture.job.log))
         } catch {
             room.onEvent?("nothing changed: \(before.log)")          // the kind of trouble is in the log already
             if Task.isCancelled { return }; before = half?.before ?? picture.job; reply = .init(text: error.localizedDescription, needsPhoto: showing)          // no signal, say: one tap tries again
         }
         picture.request = .init(said: said, wasShown: showing, before: before); picture.reply = reply
         room.onEvent?("was \(before.log), now \(picture.job.log)" + (reply.map { " | told you: \($0.text)" } ?? ""))
+        guard let first, let key, reply == nil, advice.isWorthALook else { return }
+        // Its own work, seen with fresh eyes. Whatever goes wrong here, what you have already stays.
+        for look in 2...Self.mostLooks {
+            onLook(advice.thought)
+            guard !Task.isCancelled, let now = try? await glance(at: picture), !Task.isCancelled else { return }
+            if now.showsMore(than: first) { room.onEvent?("no second look: there's more of the photo in it than you showed"); return }
+            let job = picture.job
+            guard let check = try? await room.check(said, Talk(done: job), gemini: key, was: first, now: now, by: eye), !Task.isCancelled, picture.job == job else { return }
+            picture.note(.init(said: words, advice: check, seen: now.jpeg, isCheck: true)); advice = check
+            guard !check.wishes.isEmpty else { return }
+            picture.touchUp(check.wishes); picture.note(after: picture.job.log); room.onEvent?("look \(look), now \(picture.job.log)")
+        }
     }
+    static let mostLooks = 3
     private func carryOut(_ wishes: [Wish], on picture: Picture, isAgain: Bool) -> Picture.Reply? {
         let limit = Picture.Reply(text: "I can't do that. I can change light, contrast, warmth and color, straighten, turn, crop, and put a film on.")
         let steps = wishes.compactMap { if case .step(let step) = $0 { step } else { nil } }, isOne = steps.contains(.stitch) || steps.contains(.pickEyes)

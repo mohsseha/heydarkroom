@@ -22,11 +22,11 @@ public protocol NoteReader: Sendable {
 
 /// The backup for when the phone isn't sure what you said, chosen in Settings. Off unless you pick one and give it your own key.
 public enum Backup: String, CaseIterable, Sendable {
-    case none, claudeLight, claudeHeavy, geminiLight, geminiHeavy
+    case none, claudeLight, claudeHeavy, geminiLight, geminiMiddle, geminiHeavy
     public enum Company: String, Sendable { case claude = "Claude", gemini = "Gemini" }
-    public var company: Company? { switch self { case .none: nil; case .claudeLight, .claudeHeavy: .claude; case .geminiLight, .geminiHeavy: .gemini } }
+    public var company: Company? { switch self { case .none: nil; case .claudeLight, .claudeHeavy: .claude; case .geminiLight, .geminiMiddle, .geminiHeavy: .gemini } }
     public var title: String {
-        switch self { case .none: "Ask me"; case .claudeLight: "Claude Haiku 5.5"; case .claudeHeavy: "Claude Opus 5.6"; case .geminiLight: "Gemini 3.5 Flash-Lite"; case .geminiHeavy: "Gemini 4 Carbon" }
+        switch self { case .none: "Ask me"; case .claudeLight: "Claude Haiku 5.5"; case .claudeHeavy: "Claude Opus 5.6"; case .geminiLight: GeminiModel.light.title; case .geminiMiddle: GeminiModel.middle.title; case .geminiHeavy: GeminiModel.heavy.title }
     }
     public func reader(key: String?) -> (any NoteReader)? {
         let key = key?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -35,10 +35,19 @@ public enum Backup: String, CaseIterable, Sendable {
         case .none: nil
         case .claudeLight: ClaudeReader(model: "claude-haiku-5-5", key: key)
         case .claudeHeavy: ClaudeReader(model: "claude-opus-5-6", key: key)
-        case .geminiLight: GeminiReader(model: "gemini-3.5-flash-lite", key: key)
-        case .geminiHeavy: GeminiReader(model: "gemini-4-carbon", key: key)
+        case .geminiLight: GeminiReader(model: GeminiModel.light.rawValue, key: key)
+        case .geminiMiddle: GeminiReader(model: GeminiModel.middle.rawValue, key: key)
+        case .geminiHeavy: GeminiReader(model: GeminiModel.heavy.rawValue, key: key)
         }
     }
+}
+
+/// Google's own ladder: small and fast, in between, and the strongest.
+public enum GeminiModel: String, CaseIterable, Sendable {
+    case light = "gemini-3.5-flash-lite", middle = "gemini-helium", heavy = "gemini-4-carbon"
+    public var title: String { switch self { case .light: "Gemini 3.5 Flash-Lite"; case .middle: "Gemini Helium"; case .heavy: "Gemini 4 Carbon" } }
+    /// As little thinking as each allows: you're standing there waiting.
+    var thinking: String { self == .heavy ? "low" : "minimal" }
 }
 
 public enum ReaderTrouble: LocalizedError, Equatable {
@@ -273,7 +282,7 @@ public struct ClaudeReader: NoteReader {
 
 public struct GeminiReader: NoteReader {
     let model: String, key: String
-    var session = URLSession.shared
+    var session = URLSession.shared, thinking: String?
     public let listens = true
 
     func request(_ heard: Heard, sound: Data?) throws -> URLRequest {
@@ -285,7 +294,8 @@ public struct GeminiReader: NoteReader {
         request.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         request.setValue("2026-05-20", forHTTPHeaderField: "Api-Revision")
         // store: false, so Google doesn't keep the conversation for later turns.
-        let body: [String: Any] = ["model": model, "store": false, "system_instruction": system, "input": input, "response_format": ["type": "text", "mime_type": "application/json", "schema": schema]]
+        var body: [String: Any] = ["model": model, "store": false, "system_instruction": system, "input": input, "response_format": ["type": "text", "mime_type": "application/json", "schema": schema]]
+        if let level = thinking ?? GeminiModel(rawValue: model)?.thinking { body["generation_config"] = ["thinking_level": level] }
         return try request.posting(body)
     }
     public func read(_ heard: Heard) async throws -> Reading {

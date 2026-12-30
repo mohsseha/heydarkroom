@@ -1,0 +1,16 @@
+# said about a photo that has been worked on already: the words, what it should take, what's done so far, and what was said before
+that's a bit too much	Brighter sky -?\d+	light sky -70	make the sky a lot darker
+not quite that dark	Brighter sky	light sky -70	darker sky, a lot
+a little less warm	Cooler -15	warmth everything 35	warm it up
+more	Warmer	warmth everything 15	a touch warmer
+even more	Darker sky	light sky -35	make the sky darker
+okay now bring the shadows up a bit	Brighter shadows 15	light sky -35;velvia	darker sky and Velvia
+the colors are too strong now	Paler colors	color everything 70	make it really colorful
+now it looks green	Less green|More red	green everything 35	more green
+no, the other way	Cooler	warmth everything 35	fix the white balance, it's too blue
+good, now make it square	^Square$	light sky -35;straighten	straighten it and make the sky darker
+too contrasty	Softer	contrast everything 70	make it a lot punchier
+undo that	undo	light everything 35	brighter
+the ground went too dark	Brighter ground	light ground -70	burn in the ground
+same thing but on the ground	Darker ground	light sky -35	make the sky darker
+and a bit more red in the shadows	More red in the shadows 15	warmth highlights 35	warm up the highlights

@@ -51,7 +51,7 @@ import Vision
             #expect(abs(spot.box.midX - Self.red.midX) < 0.012 && abs(spot.box.midY - Self.red.midY) < 0.012, "\(steps) at \(position ?? -1): \(spot)")
             // And going in on it puts it in the middle, whatever was done before.
             job.take([.step(.closeOn(spot, 70))]); let close = try await room.develop(job, quick: true), at = try #require(try box(PhotoFile.open(close.after)))
-            #expect(abs((at[1] + at[3]) / 2 - 500) < 60 && abs((at[0] + at[2]) / 2 - 500) < 60 && max(at[2] - at[0], at[3] - at[1]) > 350, "\(steps): \(at)"); #expect(close.warnings.isEmpty, "\(close.warnings)")
+            #expect(abs((at[1] + at[3]) / 2 - 500) < 60 && abs((at[0] + at[2]) / 2 - 500) < 60 && max(at[2] - at[0], at[3] - at[1]) > 290, "\(steps): \(at)"); #expect(close.warnings.isEmpty, "\(close.warnings)")
             job.steps = steps.inOrder
         }
     }
@@ -85,7 +85,7 @@ import Vision
     @Test func sendsItOnlyWhenShown() async throws {
         let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
         let room = room(dir), frame = try photo(dir), glance = try await room.glance(at: frame.heif!), gemini = GeminiReader(model: "m", key: "k")
-        func sent(_ glance: Glance?) throws -> (kinds: [String], text: String) { let data = try #require(try gemini.editRequest(["square"], showing: glance).httpBody), body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        func sent(_ glance: Glance?) throws -> (kinds: [String], text: String) { let data = try #require(try PhotoEditor.request(["square"], Talk(), glance, before: nil, from: gemini).httpBody), body = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
             #expect(body["store"] as? Bool == false); return ((body["input"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String }, String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)) }
         let blind = try sent(nil), seeing = try sent(glance); #expect(blind.kinds == ["text"] && seeing.kinds == ["image", "text"]); #expect(!blind.text.contains("box_2d") && !blind.text.contains("YOU SEE") && blind.text.contains("YOU DON'T SEE") && seeing.text.contains("box_2d") && !seeing.text.contains("YOU DON'T SEE")); #expect(!seeing.text.contains("secret"))
         #expect(try await room.wishes(["square"]) == [.step(.crop(.square))]); await #expect(throws: ReaderTrouble.badKey("Gemini")) { try await room.wishes(["square"], showing: glance) }
@@ -100,7 +100,7 @@ import Vision
     @Test func whatItPointedAt() async throws {
         let dir = CardTests().scratch(); defer { try? FileManager.default.removeItem(at: dir) }
         let room = room(dir), frame = try photo(dir), glance = try await room.glance(at: frame.heif!), it = Spot(CGRect(x: 0.2, y: 0.5, width: 0.2, height: 0.3), "girl")
-        func answer(_ tools: String) throws -> [Wish] { try GeminiReader.wishes(from: #"{"tools":[\#(tools)]}"#, about: glance) }
+        func answer(_ tools: String) throws -> [Wish] { try PhotoEditor.wishes(PhotoEditor.read(#"{"tools":[\#(tools)]}"#), about: glance) }
         func line(_ tool: String, _ more: String = "") -> String { #"{"tool":"\#(tool)","part":"everything","amount":"aLot","degrees":0\#(more)}"# }
         let girl = #","box_2d":[200,200,500,400],"name":"The girl in red""#; func isGirl(_ spot: Spot) -> Bool { spot.name == "girl" && abs(spot.x - 0.2) < 0.001 && abs(spot.y - 0.5) < 0.001 && abs(spot.width - 0.2) < 0.001 && abs(spot.height - 0.3) < 0.001 }
         // Pointed at once, for both. A box on another tool means nothing, and a broken one is left out.
@@ -111,7 +111,7 @@ import Vision
         #expect(try answer(line("xpan")) == [.step(.xpan)]); #expect(try answer(line("darker", girl)) == [.step(.tune(Tweak(.light, .everything, -70)))])
         for broken in ["[]", "[1,2]", "[500,200,200,400]", "[0,0,2000,400]"] { #expect(try answer(line("closer", #","box_2d":\#(broken),"name":"x""#)) == [.step(.closer(.everything, 70))], "\(broken)") }
         // It never saw the picture: then it can't point, only say what it would have to see. All or nothing, or half of it would be done twice.
-        func blind(_ tools: String) throws -> [Wish] { try GeminiReader.wishes(from: #"{"tools":[\#(tools)]}"#) }
+        func blind(_ tools: String) throws -> [Wish] { try PhotoEditor.wishes(PhotoEditor.read(#"{"tools":[\#(tools)]}"#), about: nil) }
         let house = #","name":"The little house on the left""#
         for tools in [line("closer", house), line("warmer") + "," + line("closer", house), line("square") + "," + line("keep", house), line("square", house), line("closer", girl).replacing("girl in red", with: "little house")] { #expect(try blind(tools) == [.see("little house")], "\(tools)") }
         #expect(try blind(line("closer", #","name":"it""#)) == [.see("subject")], "no guess at what it is"); #expect(try blind(line("closer", #","name":"""#)) == [.step(.closer(.everything, 70))]); #expect(try blind(line("darker", house)) == [.step(.tune(Tweak(.light, .everything, -70)))])

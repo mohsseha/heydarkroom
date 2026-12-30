@@ -29,6 +29,14 @@ final class Picture: Identifiable {
     /// What you asked for last, until you change something yourself. So it can be asked again with the photo, without saying it twice.
     struct Request { let said: [String], wasShown: Bool, before: Job }
     var request: Request?
+    /// What you said about it so far, so "a bit less" means something.
+    private(set) var memory = Memory()
+    /// What Gemini or Apple made of it, one look after another. To see how it works: shown with Debug on.
+    struct Look: Identifiable { let id = UUID(); let said: String, advice: Advice, seen: Data?, isCheck: Bool; var after = "" }
+    private(set) var looks: [Look] = []
+    func note(_ look: Look) { looks = looks.suffix(11) + [look] }
+    func note(after: String) { if !looks.isEmpty { looks[looks.count - 1].after = after } }
+    func heard(_ words: String, before: Job, again: Bool) { memory.hear(words, before: before, after: job, again: again) }
     /// Why you didn't get all of it. One at a time, the latest. `needsPhoto`: it could be done by someone who sees the photo.
     struct Reply: Equatable { let text: String; var needsPhoto = false }
     var reply: Reply?
@@ -54,9 +62,16 @@ final class Picture: Identifiable {
         job = next; problem = nil
     }
     private static func cropsAlike(_ a: Job, _ b: Job) -> Bool { a.shape == b.shape && a.placement == b.placement && a.held == b.held && a.steps.filter(\.isCloser) == b.steps.filter(\.isCloser) }
+    /// It looked at its own work and puts something right. That's still the same request: one Undo takes all of it back.
+    func touchUp(_ wishes: [Wish]) {
+        var next = job; next.take(wishes); guard next != job else { return }
+        if job == request?.before { past = past.suffix(30) + [(job, position)] }          // the first look came to nothing, so this is what you can undo
+        job = next; problem = nil
+        if wishes.contains(where: { if case .step(let step) = $0 { step.isTurning } else { false } }) { reply = nil }          // the phone found nothing to level it by, but by eye it worked
+    }
     /// What you said, on top of what's there already.
     func take(_ wishes: [Wish]) { if wishes.contains(.undo) { undo() } else { var next = job; next.take(wishes); change(to: next) } }
-    func undo() { guard let last = past.popLast() else { return }; if last.job.placement != job.placement || last.job.held != job.held { result = nil }; (job, position) = last; problem = nil; request = nil; reply = nil }
+    func undo() { guard let last = past.popLast() else { return }; if last.job.placement != job.placement || last.job.held != job.held { result = nil }; (job, position) = last; problem = nil; request = nil; reply = nil; memory.undid(to: job) }
     /// It's made. What it looked for and didn't find, it didn't do: that's no part of your edit, and there's nothing to undo.
     fileprivate func take(_ made: Developed) {
         result = made; problem = nil
@@ -171,15 +186,15 @@ extension DarkroomModel {
         return made.after
     }
     /// The picture on screen, to show to Gemini: exactly what you see, small, and nothing else about it.
-    func glance(at picture: Picture, since before: Job? = nil) async throws -> Glance {
+    func glance(at picture: Picture) async throws -> Glance {
         if picture.isSeparate { throw Trouble("Join them first, or open one of them.") }
+        for _ in 0..<2 where !picture.isReady { await develop(picture) }          // what it can't find is left out, and then the picture is made once more
         if picture.isPlain {
             guard let frame = picture.result?.frames.first ?? picture.frames.last, let photo = await room.original(of: frame) else { throw Trouble("That photo isn't here yet. Try again in a moment.") }
             return try await room.glance(at: photo)
         }
-        await develop(picture)
         guard picture.isReady, let made = picture.result else { throw Trouble("That picture isn't ready yet. Try again in a moment.") }
-        return try await room.glance(at: made.after, made, position: picture.position, since: before)
+        return try await room.glance(at: made.after, made, position: picture.position)
     }
     struct Trouble: LocalizedError { let errorDescription: String?; init(_ text: String) { errorDescription = text } }
 }

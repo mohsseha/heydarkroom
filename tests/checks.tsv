@@ -1,0 +1,16 @@
+# the second look: a photo, what was asked, what was done to it (sometimes far too much, or the wrong way), and what it should say of that
+test_photos/loose_samples/04_skyline.jpg	warm it up a bit	warmth everything 90	tooMuch|somethingOff
+test_photos/loose_samples/04_skyline.jpg	warm it up a bit	warmth everything 15	good
+test_photos/loose_samples/00_river.jpg	fix it	contrast everything 100;light shadows -80	tooMuch|somethingOff
+test_photos/loose_samples/00_river.jpg	make it brighter	light everything 95	tooMuch|somethingOff
+test_photos/loose_samples/09_dunes.jpg	make it moody	light everything -90	tooMuch|somethingOff
+test_photos/loose_samples/09_dunes.jpg	make it moody	light everything -35;color everything -35	good
+test_photos/loose_samples/08_boat.jpg	fix it	green everything 60	tooMuch|somethingOff
+test_photos/loose_samples/08_boat.jpg	brighten it up	light everything 25	good
+test_photos/loose_samples/07_street.jpg	make it much more vibrant	color everything 5	notEnough
+test_photos/loose_samples/02_coffee.jpg	make it artistic	color everything 100;contrast everything 100	tooMuch|somethingOff
+test_photos/loose_samples/02_coffee.jpg	make it cooler	warmth everything -90	tooMuch|somethingOff
+test_photos/loose_samples/06_forest.jpg	make it darker	light everything -5	notEnough
+test_photos/loose_samples/06_forest.jpg	black and white, dramatic	acros;contrast everything 35	good
+test_photos/loose_samples/09_dunes.jpg	make the sky darker	light sky -100	tooMuch|somethingOff
+test_photos/loose_samples/09_dunes.jpg	make the sky darker	light sky -35	good

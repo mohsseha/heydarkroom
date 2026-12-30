@@ -168,15 +168,15 @@ import Testing
         for (i, frame) in four.frames.enumerated() { #expect(four.unnamed("\(ShotCheck.short(frame.name)) is blurry. Try 1/250 at 135 mm.") == "photo \(i + 1) is blurry. Try 1/250 at 135 mm.") }
         #expect(four.unnamed("The focus moved at 09002. \(four.frames[2].id) \(four.frames[0].name)") == "The focus moved at photo 2. photo 3 photo 1"); #expect(four.unnamed("Something moved. Zoom in.") == "Something moved. Zoom in.")
         #expect(Darkroom.kind(of: ReaderTrouble.refused("Gemini", "your key abc")) == "refused" && Darkroom.kind(of: ReaderTrouble.offline("Gemini")) == "offline")
-        #expect(GeminiReader.short(#"{"tools":[{"tool":"straighten","part":"eyes","amount":"normal","degrees":0},{"tool":"turnLeft","part":"everything","amount":"aLittle","degrees":3}]}"#) == "straighten eyes normal, turnLeft everything aLittle 3 degrees")
+        #expect(try PhotoEditor.read(#"{"tools":[{"tool":"straighten","part":"eyes","amount":"normal","degrees":0},{"tool":"turnLeft","part":"everything","amount":"aLittle","degrees":3}]}"#).tools.map(\.short) == ["straighten eyes 35", "turnLeft everything 15 3 degrees"])
     }
     /// Gemini gets the words and the list of tools, nothing about the photo, and is told not to keep it.
     @Test func geminiGetsOnlyWords() throws {
-        let sent = try #require(try GeminiReader(model: "m", key: "k").editRequest(["darker sky"]).httpBody), body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        let sent = try #require(try PhotoEditor.request(["darker sky"], Talk(), nil, before: nil, from: GeminiReader(model: "m", key: "k")).httpBody), body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
         #expect(Set(body.keys) == ["model", "store", "system_instruction", "input", "response_format"] && body["store"] as? Bool == false); #expect(body["input"] as? [[String: String]] == [["type": "text", "text": "They said: “darker sky”"]])
-        #expect(try GeminiReader.wishes(from: #"{"tools":[{"tool":"darker","part":"sky","amount":"aLot","degrees":0},{"tool":"turnLeft","part":"everything","amount":"normal","degrees":5},{"tool":"square","part":"everything","amount":"normal","degrees":0}]}"#) == [.step(.tune(Tweak(.light, .sky, -70))), .step(.turn(-5)), .step(.crop(.square))])
-        #expect(throws: ReaderTrouble.noAnswer("Gemini")) { try GeminiReader.wishes(from: #"{"tools":[{"tool":"delete","part":"sky","amount":"aLot","degrees":0}]}"#) }
-        #expect(EditQuestion.Part.allCases.map(\.rawValue) == Tweak.Part.allCases.map(\.rawValue))
+        #expect(try PhotoEditor.wishes(PhotoEditor.read(#"{"tools":[{"tool":"darker","part":"sky","amount":"aLot","degrees":0},{"tool":"turnLeft","part":"everything","amount":"normal","degrees":5},{"tool":"square","part":"everything","amount":"normal","degrees":0}]}"#), about: nil) == [.step(.tune(Tweak(.light, .sky, -70))), .step(.turn(-5)), .step(.crop(.square))])
+        #expect(throws: ReaderTrouble.noAnswer("Gemini")) { _ = try PhotoEditor.read(#"{"tools":[{"tool":"delete","part":"sky","amount":"aLot","degrees":0}]}"#) }
+        #expect(Set(EditQuestion.Part.allCases.map(\.rawValue)).isSubset(of: PhotoEditor.parts) && Set(PhotoEditor.parts).isSuperset(of: ["thing", "around"]))
         for tool in EditQuestion.Tool.allCases where tool != .cannot { #expect(EditQuestion.wishes([.init(tool: tool, part: .everything, amount: .normal)], degrees: 3) != [.cannot], "\(tool)") }
     }
     @Test func whatBothEnginesHeard() async throws {
